@@ -1,0 +1,112 @@
+defmodule EctoAutomigrateTest do
+  use ExUnit.Case, async: true
+
+  defmodule User do
+    use Ecto.Schema
+
+    schema "users" do
+      field :email, :string
+      field :password, :string, virtual: true
+      field :role, Ecto.Enum, values: [:admin, :member]
+      field :tags, {:array, :string}
+      timestamps(type: :utc_datetime)
+    end
+  end
+
+  defmodule Post do
+    use Ecto.Schema
+
+    schema "posts" do
+      field :title, :string, source: :headline
+      belongs_to :user, EctoAutomigrateTest.User
+      many_to_many :tags, EctoAutomigrateTest.Tag, join_through: "posts_tags"
+
+      embeds_one :meta, Meta do
+        field :draft, :boolean
+      end
+    end
+  end
+
+  defmodule Tag do
+    use Ecto.Schema
+
+    @primary_key {:id, :binary_id, autogenerate: true}
+    schema "tags" do
+      field :name, :string
+      many_to_many :posts, EctoAutomigrateTest.Post, join_through: "posts_tags"
+    end
+  end
+
+  import EctoAutomigrate
+
+  test "snapshot maps schemas to tables" do
+    snap = snapshot([User, Post, Tag, Post.Meta])
+
+    assert Map.keys(snap) == ["posts", "posts_tags", "tags", "users"]
+
+    assert Enum.map(snap["users"], &{&1.name, &1.type}) ==
+             [
+               id: ":bigserial",
+               email: ":string",
+               role: ":string",
+               tags: "{:array, :string}",
+               inserted_at: ":utc_datetime",
+               updated_at: ":utc_datetime"
+             ]
+
+    assert %{name: :user_id, type: "references(:users)", ref: "users"} =
+             Enum.find(snap["posts"], &(&1.name == :user_id))
+
+    assert Enum.any?(snap["posts"], &(&1.name == :headline))
+    assert Enum.any?(snap["posts"], &(&1.name == :meta and &1.type == ":map"))
+
+    assert Enum.map(snap["posts_tags"], & &1.type) == [
+             "references(:posts)",
+             "references(:tags, type: :binary_id)"
+           ]
+  end
+
+  test "creates referenced tables first and renders idiomatic create" do
+    ops = diff(%{}, snapshot([Post, User, Tag]))
+    assert Enum.map(ops, &elem(&1, 1)) == ["tags", "users", "posts", "posts_tags"]
+
+    src = render(Repo.Migrations.Init, ops)
+    assert src =~ "create table(:users) do\n      add :email, :string"
+    assert src =~ "timestamps(type: :utc_datetime)"
+
+    assert src =~
+             "create table(:tags, primary_key: false) do\n      add :id, :binary_id, primary_key: true"
+
+    assert src =~ "create table(:posts_tags, primary_key: false)"
+    assert src =~ "def change do"
+    assert {:ok, _} = Code.string_to_quoted(src)
+  end
+
+  test "alters, and uses up/down when a table is dropped" do
+    old = %{
+      "users" => [
+        %{name: :id, type: ":bigserial", pk: true, ref: nil},
+        %{name: :email, type: ":text", pk: false, ref: nil},
+        %{name: :nickname, type: ":string", pk: false, ref: nil}
+      ],
+      "legacy" => [%{name: :id, type: ":bigserial", pk: true, ref: nil}]
+    }
+
+    new = %{"users" => [hd(old["users"]), %{name: :email, type: ":string", pk: false, ref: nil}]}
+
+    src = render(Repo.Migrations.Change, diff(old, new))
+    assert src =~ "modify :email, :string, from: :text"
+    assert src =~ "remove :nickname, :string"
+    assert src =~ "def up do"
+
+    assert src =~
+             "def down do\n    create table(:legacy) do\n    end\n\n    alter table(:users) do\n      add :nickname, :string\n      modify :email, :text, from: :string"
+
+    assert src =~ "drop table(:legacy)"
+  end
+
+  test "no changes, no ops" do
+    snap = snapshot([User, Post, Tag])
+    assert diff(snap, snap) == []
+  end
+end
