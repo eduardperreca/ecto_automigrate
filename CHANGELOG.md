@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Ask about table renames too; foreign key indexes are rebuilt under the new
+  table name.
+- `@schema_prefix` support.
+- Generate for every repo in `:ecto_repos`, and pick schemas per repo with
+  `config :ecto_automigrate, MyApp.Repo, only: [...], ignore: [...]`.
+- Dropping a foreign key column drops its index with `drop_if_exists`, so
+  tables from before 0.2 or from `--baseline` work too.
+
 ## 0.2.0
 
 - Ask whether a removed and an added column of the same type are a rename, and

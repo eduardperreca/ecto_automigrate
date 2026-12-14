@@ -34,10 +34,11 @@ The generated file is an ordinary migration: read it, add the unique
 indexes, `null: false` and defaults your schemas can't express, then run
 `mix ecto.migrate` as usual.
 
-When a column disappears and another one of the same type shows up in the
-same table, the task asks before it throws the data away:
+When a table or column disappears and an identical one shows up under
+another name, the task asks before it throws the data away:
 
 ```console
+Did you rename table tags to labels? [Yn]
 Did you rename posts.body to posts.content? [Yn]
 ```
 
@@ -45,7 +46,7 @@ Did you rename posts.body to posts.content? [Yn]
 
 ```elixir
 def deps do
-  [{:ecto_automigrate, "~> 0.2", only: :dev, runtime: false}]
+  [{:ecto_automigrate, "~> 0.3", only: :dev, runtime: false}]
 end
 ```
 
@@ -68,6 +69,15 @@ mix ecto.gen.auto_migration --baseline
 It records the current schemas without generating anything, so the next
 migration only holds what changes after it.
 
+**Several repos, or schemas that aren't tables?** Every schema in your app
+belongs to every repo in `:ecto_repos` until you narrow it down. Modules
+match with everything nested under them:
+
+```elixir
+config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
+config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
+```
+
 ## How it works
 
 Next to your migrations sits `priv/repo/schema_snapshot.exs`: the tables your
@@ -83,10 +93,10 @@ it, then run `--check` to confirm that the snapshot matches the schemas.
 
 - Created and dropped tables, created in dependency order
 - Added, removed and retyped columns (`modify ... from:`, so rollback works)
-- Column renames, after asking
+- Table and column renames, after asking
 - `belongs_to` as `references/2` plus an index, including `:binary_id` and custom keys
 - `many_to_many` join tables given as a table name
-- `@primary_key` settings, `source:` column names, `timestamps/1`
+- `@primary_key`, `@schema_prefix`, `source:` column names, `timestamps/1`
 - `Ecto.Enum`, custom `Ecto.Type`s, arrays and maps (stored as their underlying type)
 - Embedded schemas become a `:map` column; virtual fields are skipped
 - Several schemas over the same table are merged
@@ -98,17 +108,18 @@ all back and runs them again ([e2e/run.sh](e2e/run.sh)).
 
 ## Limitations
 
-- **Table renames look like a drop plus a create.** Turn them into
-  `rename table(:old), to: table(:new)` by hand, or the data is lost.
+- **Renames are only spotted when nothing else changed.** A column renamed
+  and retyped at once, or a table renamed and altered at once, shows up as a
+  drop plus a create. Split the change in two migrations, or fix it by hand.
+- **After a table rename, foreign key constraints keep the old name**
+  (`old_table_column_fkey`). Ecto looks them up by the new name, so a later
+  `modify` of such a column needs the constraint renamed first.
 - **No unique indexes, constraints, `null:` or defaults.** Schemas don't
   declare them, so add them to the generated file.
 - **Type changes Postgres can't cast** (say `:string` to `:integer`) fail at
   migrate time. Replace the `modify` with an `execute` that adds a `USING`
   clause.
-- One repo per app, and `@schema_prefix` is ignored.
-- Every schema in your app is treated as a table, including those over views
-  or tables managed elsewhere. Delete what you don't want from the generated
-  file.
+- Postgres schemas used as prefixes must exist: create them with `execute`.
 
 ## License
 
