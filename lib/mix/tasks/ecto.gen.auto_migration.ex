@@ -9,10 +9,12 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       mix ecto.gen.auto_migration [name]
 
   The name defaults to one derived from the changes, such as `create_posts`.
-  When a column disappears and another of the same type appears in the same
-  table, the task asks whether it was renamed, so that its data is kept.
   The snapshot lives next to the migrations, in
   `priv/repo/schema_snapshot.exs`. Commit it with the migration.
+
+  When a table or column disappears and an identical one shows up under
+  another name, the task asks whether it was renamed, so that its data is
+  kept.
 
   ## Options
 
@@ -22,8 +24,16 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     * `--check` - write nothing and exit with an error if the schemas changed
       since the last migration. Meant for CI.
     * `--dry-run` - print the migration instead of writing it.
-    * `-r`, `--repo` - the repo to generate for. Defaults to the first of
-      `:ecto_repos`.
+    * `-r`, `--repo` - the repo to generate for, can be repeated. Defaults to
+      every repo in `:ecto_repos`.
+
+  ## Configuration
+
+  Every Ecto schema in your app belongs to every repo, unless you narrow it
+  down. Modules are matched with everything nested under them:
+
+      config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
+      config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
   """
 
   use Mix.Task
@@ -34,39 +44,45 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   def run(args) do
     {opts, names} = OptionParser.parse!(args, strict: @switches, aliases: [r: :repo])
     Mix.Task.run("compile")
-    [repo | _] = Mix.Ecto.parse_repo(args)
-    Mix.Ecto.ensure_repo(repo, args)
 
+    for repo <- Mix.Ecto.parse_repo(args) do
+      Mix.Ecto.ensure_repo(repo, args)
+      generate(repo, opts, names)
+    end
+  end
+
+  defp generate(repo, opts, names) do
     priv =
       repo.config()[:priv] ||
         "priv/#{repo |> Module.split() |> List.last() |> Macro.underscore()}"
 
     migrations = Path.join(priv, "migrations")
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
-
-    new = EctoAutomigrate.snapshot(schemas())
-
-    ops =
-      if opts[:baseline], do: [], else: EctoAutomigrate.diff(load(snapshot_path, migrations), new)
+    new = EctoAutomigrate.snapshot(schemas(repo))
+    old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
+    ops = EctoAutomigrate.diff(old, new)
 
     cond do
       opts[:baseline] ->
         save(snapshot_path, new)
 
       ops == [] ->
-        Mix.shell().info("No schema changes since the last migration.")
+        Mix.shell().info("No schema changes for #{inspect(repo)} since the last migration.")
 
       opts[:check] ->
-        Mix.raise(
-          "Schemas changed without a migration:\n\n#{summary(ops)}\n\nRun mix ecto.gen.auto_migration"
-        )
+        Mix.raise("""
+        Schemas changed without a migration for #{inspect(repo)}:
+
+        #{summary(ops)}
+
+        Run mix ecto.gen.auto_migration
+        """)
 
       true ->
-        ops = ask_renames(ops, [])
-        name = Macro.underscore(List.first(names) || default_name(ops))
-        name = unique(migrations, name)
-        module = Module.concat([repo, Migrations, Macro.camelize(name)])
-        source = EctoAutomigrate.render(module, ops)
+        {old, table_renames} = ask_table_renames(old, new, [], [])
+        ops = ask_renames(table_renames ++ EctoAutomigrate.diff(old, new), [])
+        name = unique(migrations, Macro.underscore(List.first(names) || default_name(ops)))
+        source = EctoAutomigrate.render(Module.concat([repo, Migrations, Macro.camelize(name)]), ops)
 
         if opts[:dry_run] do
           Mix.shell().info(source)
@@ -78,12 +94,21 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     end
   end
 
-  defp schemas do
+  defp schemas(repo) do
     app = Mix.Project.config()[:app]
     Application.load(app)
     {:ok, modules} = :application.get_key(app, :modules)
-    Enum.filter(modules, &(Code.ensure_loaded?(&1) and function_exported?(&1, :__schema__, 1)))
+    config = Application.get_env(:ecto_automigrate, repo, [])
+    only = config[:only]
+
+    Enum.filter(modules, fn mod ->
+      (only == nil or under?(mod, only)) and not under?(mod, config[:ignore] || []) and
+        Code.ensure_loaded?(mod) and function_exported?(mod, :__schema__, 1)
+    end)
   end
+
+  defp under?(mod, roots),
+    do: Enum.any?(roots, &(mod == &1 or String.starts_with?("#{mod}", "#{&1}.")))
 
   defp load(path, migrations) do
     cond do
@@ -121,6 +146,21 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     Mix.shell().info([:green, "* writing ", :reset, path])
   end
 
+  defp ask_table_renames(old, new, declined, renames) do
+    case EctoAutomigrate.table_rename_candidates(old, new) -- declined do
+      [] ->
+        {old, Enum.reverse(renames)}
+
+      [{from, to} = candidate | _] ->
+        if Mix.shell().yes?("Did you rename table #{from} to #{to}?") do
+          renamed = EctoAutomigrate.rename_table(old, from, to)
+          ask_table_renames(renamed, new, declined, [{:rename_table, from, to, new[to]} | renames])
+        else
+          ask_table_renames(old, new, [candidate | declined], renames)
+        end
+    end
+  end
+
   defp ask_renames(ops, declined) do
     case EctoAutomigrate.rename_candidates(ops) -- declined do
       [] ->
@@ -133,8 +173,15 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     end
   end
 
-  defp default_name([{kind, table, _} | rest]),
-    do: "#{kind}_#{table}" <> if(rest == [], do: "", else: "_and_more")
+  defp default_name([op | rest]) do
+    base =
+      case op do
+        {:rename_table, from, to, _} -> "rename_#{from}_to_#{to}"
+        {kind, table, _} -> "#{kind}_#{table}"
+      end
+
+    String.replace(base, ".", "_") <> if(rest == [], do: "", else: "_and_more")
+  end
 
   defp unique(dir, name, n \\ 1) do
     candidate = if n == 1, do: name, else: "#{name}_#{n}"
