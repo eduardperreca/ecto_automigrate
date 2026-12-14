@@ -29,3 +29,30 @@ defmodule Sample.Post do
     timestamps()
   end
 end
+
+defmodule Sample.Customer do
+  use Ecto.Schema
+
+  @schema_prefix "billing"
+  schema "customers" do
+    field :name, :string
+  end
+end
+
+defmodule Sample.Invoice do
+  use Ecto.Schema
+
+  @schema_prefix "billing"
+  schema "invoices" do
+    field :total, :decimal
+    belongs_to :customer, Sample.Customer
+  end
+end
+
+defmodule Sample.ReportView do
+  use Ecto.Schema
+
+  schema "report_view" do
+    field :total, :decimal
+  end
+end

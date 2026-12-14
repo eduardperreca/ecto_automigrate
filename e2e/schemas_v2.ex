@@ -16,8 +16,17 @@ defmodule Sample.Post do
     field :title, :string
     field :content, :string
     field :views, :integer
-    belongs_to :user, Sample.User
+    many_to_many :tags, Sample.Label, join_through: "posts_tags", join_keys: [post_id: :id, tag_id: :id]
     timestamps()
+  end
+end
+
+defmodule Sample.Label do
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  schema "labels" do
+    field :name, :string
   end
 end
 
@@ -27,5 +36,33 @@ defmodule Sample.Comment do
   schema "comments" do
     field :body, :string
     belongs_to :post, Sample.Post
+  end
+end
+
+defmodule Sample.Customer do
+  use Ecto.Schema
+
+  @schema_prefix "billing"
+  schema "customers" do
+    field :name, :string
+    field :email, :string
+  end
+end
+
+defmodule Sample.Bill do
+  use Ecto.Schema
+
+  @schema_prefix "billing"
+  schema "bills" do
+    field :total, :decimal
+    belongs_to :customer, Sample.Customer
+  end
+end
+
+defmodule Sample.ReportView do
+  use Ecto.Schema
+
+  schema "report_view" do
+    field :total, :decimal
   end
 end

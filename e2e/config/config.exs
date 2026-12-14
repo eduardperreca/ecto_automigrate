@@ -8,3 +8,5 @@ config :sample, Sample.Repo,
   password: "postgres",
   hostname: "localhost",
   port: String.to_integer(System.get_env("PGPORT", "5432"))
+
+config :ecto_automigrate, Sample.Repo, ignore: [Sample.ReportView]
