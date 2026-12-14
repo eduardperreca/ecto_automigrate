@@ -1,0 +1,11 @@
+defmodule Sample.MixProject do
+  use Mix.Project
+
+  def project do
+    [
+      app: :sample,
+      version: "0.1.0",
+      deps: [{:ecto_sql, "~> 3.10"}, {:postgrex, ">= 0.0.0"}, {:ecto_automigrate, path: ".."}]
+    ]
+  end
+end

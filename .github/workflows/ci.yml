@@ -16,3 +16,17 @@ jobs:
       - run: mix format --check-formatted
         if: matrix.elixir == '1.18'
       - run: mix test
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: erlef/setup-beam@v1
+        with: {elixir-version: "1.18", otp-version: "27"}
+      - run: e2e/run.sh

@@ -1,0 +1,5 @@
+/_build/
+/deps/
+/priv/
+mix.lock
+lib/schemas.ex
