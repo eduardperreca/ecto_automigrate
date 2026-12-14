@@ -27,6 +27,24 @@ defmodule EctoAutomigrateTest do
     end
   end
 
+  defmodule Invoice do
+    use Ecto.Schema
+
+    @schema_prefix "billing"
+    schema "invoices" do
+      belongs_to :customer, EctoAutomigrateTest.Customer
+    end
+  end
+
+  defmodule Customer do
+    use Ecto.Schema
+
+    @schema_prefix "billing"
+    schema "customers" do
+      field :name, :string
+    end
+  end
+
   defmodule Tag do
     use Ecto.Schema
 
@@ -134,9 +152,50 @@ defmodule EctoAutomigrateTest do
     assert up =~ "create index(:posts, [:editor_id])"
 
     assert down =~
-             "drop index(:posts, [:editor_id])\n\n    alter table(:posts) do\n      remove :editor_id"
+             "drop_if_exists index(:posts, [:editor_id])\n\n    alter table(:posts) do\n      remove :editor_id"
 
     assert down =~ "end\n\n    rename table(:posts), :author_id, to: :user_id"
+  end
+
+  test "a confirmed table rename keeps the table and the references to it" do
+    old = snapshot([Post, User, Tag])
+    new = old |> Map.delete("tags") |> Map.put("labels", old["tags"])
+
+    new =
+      Map.update!(new, "posts_tags", fn cols ->
+        Enum.map(cols, fn
+          %{ref: "tags"} = c ->
+            %{c | ref: "labels", type: "references(:labels, type: :binary_id)"}
+
+          c ->
+            c
+        end)
+      end)
+
+    assert table_rename_candidates(old, new) == [{"tags", "labels"}]
+    assert diff(rename_table(old, "tags", "labels"), new) == []
+
+    src = render(Repo.Migrations.RenameTags, [{:rename_table, "tags", "labels", new["labels"]}])
+    assert src =~ "def change do\n    rename table(:tags), to: table(:labels)"
+  end
+
+  test "rebuilds foreign key indexes under the new table name" do
+    cols = [%{name: :user_id, type: "references(:users)", pk: false, ref: "users"}]
+    src = render(Repo.Migrations.RenamePosts, [{:rename_table, "posts", "articles", cols}])
+
+    assert src =~
+             "drop_if_exists index(:articles, [:user_id], name: \"posts_user_id_index\")\n    create index(:articles, [:user_id])"
+  end
+
+  test "@schema_prefix goes into table, index and references" do
+    snap = snapshot([Invoice, Customer])
+    assert Map.keys(snap) == ["billing.customers", "billing.invoices"]
+
+    src = render(Repo.Migrations.Billing, diff(%{}, snap))
+    assert src =~ "create table(:customers, prefix: \"billing\") do"
+    assert src =~ "add :customer_id, references(:customers, prefix: \"billing\")"
+    assert src =~ "create index(:invoices, [:customer_id], prefix: \"billing\")"
+    assert {:ok, _} = Code.string_to_quoted(src)
   end
 
   test "no changes, no ops" do

@@ -3,9 +3,11 @@ defmodule EctoAutomigrate do
   Turns Ecto schemas into a snapshot of the tables they describe, diffs two
   snapshots and renders the difference as an Ecto migration.
 
-  A snapshot is a map of table name to a list of columns. Each column is a map
-  with `:name`, `:type` (the migration type as Elixir source, e.g. `":string"`
-  or `"references(:users)"`), `:pk` and `:ref` (the referenced table, if any).
+  A snapshot is a map of table key to a list of columns. The key is the
+  table name, or `"prefix.table"` for a schema with `@schema_prefix`. Each
+  column is a map with `:name`, `:type` (the migration type as Elixir source,
+  e.g. `":string"` or `"references(:users)"`), `:pk` and `:ref` (the key of
+  the referenced table, if any).
 
   Most people only need `mix ecto.gen.auto_migration`.
   """
@@ -18,9 +20,11 @@ defmodule EctoAutomigrate do
     create: 1,
     create: 2,
     drop: 1,
+    drop_if_exists: 1,
     modify: 3,
     remove: 2,
     remove: 3,
+    rename: 2,
     rename: 3,
     timestamps: 1
   ]
@@ -59,21 +63,27 @@ defmodule EctoAutomigrate do
     joins =
       for %Ecto.Association.ManyToMany{join_through: jt} = a <- assocs, is_binary(jt) do
         [{owner_col, owner_key}, {related_col, related_key}] = a.join_keys
-        {owner, _} = ref_code(a.owner, owner_key, a.owner.__schema__(:type, owner_key))
-        {related, _} = ref_code(a.related, related_key, a.related.__schema__(:type, related_key))
+        {owner, owner_ref} = ref_code(a.owner, owner_key, a.owner.__schema__(:type, owner_key))
 
-        {jt,
+        {related, related_ref} =
+          ref_code(a.related, related_key, a.related.__schema__(:type, related_key))
+
+        {key(schema.__schema__(:prefix), jt),
          [
-           %{name: owner_col, type: owner, pk: false, ref: a.owner.__schema__(:source)},
-           %{name: related_col, type: related, pk: false, ref: a.related.__schema__(:source)}
+           %{name: owner_col, type: owner, pk: false, ref: owner_ref},
+           %{name: related_col, type: related, pk: false, ref: related_ref}
          ]}
       end
 
-    [{schema.__schema__(:source), cols} | joins]
+    [{key(schema), cols} | joins]
   end
 
+  defp key(schema), do: key(schema.__schema__(:prefix), schema.__schema__(:source))
+  defp key(nil, source), do: source
+  defp key(prefix, source), do: "#{prefix}.#{source}"
+
+  # ponytail: a reference from a prefixed table to an unprefixed one gets the owner's prefix, as Ecto defaults to; add prefix: "public" by hand
   defp ref_code(related, key, key_type) do
-    table = related.__schema__(:source)
     column = related.__schema__(:field_source, key)
     type = migration_type(key_type)
 
@@ -82,7 +92,7 @@ defmodule EctoAutomigrate do
       |> Enum.filter(&elem(&1, 1))
       |> Enum.map(fn {k, v} -> ", #{k}: #{inspect(v)}" end)
 
-    {"references(#{inspect(String.to_atom(table))}#{opts})", table}
+    {"references(#{source(key(related))}#{opts})", key(related)}
   end
 
   defp migration_type(type) do
@@ -143,6 +153,41 @@ defmodule EctoAutomigrate do
 
     changed ++ for(col <- old, col.name not in names, do: {:remove, col})
   end
+
+  @doc """
+  Table renames the diff can't tell apart from a drop plus a create:
+  `{from, to}` for each dropped and created table, in the same prefix, whose
+  columns match once references to `from` point to `to`.
+  """
+  def table_rename_candidates(old, new) do
+    for {from, _} <- Enum.sort(old),
+        not Map.has_key?(new, from),
+        {to, cols} <- Enum.sort(new),
+        not Map.has_key?(old, to),
+        prefix(from) == prefix(to),
+        rename_table(old, from, to)[to] == cols,
+        do: {from, to}
+  end
+
+  @doc """
+  Renames table `from` to `to` in `snapshot`, references to it included.
+  Diff the result against the new snapshot and put
+  `{:rename_table, from, to, columns}` in front of the operations.
+  """
+  def rename_table(snapshot, from, to) do
+    {cols, rest} = Map.pop!(snapshot, from)
+
+    rest
+    |> Map.put(to, cols)
+    |> Map.new(fn {t, cols} -> {t, Enum.map(cols, &retarget(&1, from, to))} end)
+  end
+
+  defp retarget(%{ref: from, type: type} = col, from, to) do
+    rest = String.replace_prefix(type, "references(#{source(from)}", "")
+    %{col | ref: to, type: "references(#{source(to)}#{rest}"}
+  end
+
+  defp retarget(col, _from, _to), do: col
 
   @doc """
   Column renames the diff can't tell apart from a removal plus an addition:
@@ -216,6 +261,7 @@ defmodule EctoAutomigrate do
     |> Enum.map(fn
       {:create, t, cols} -> {:drop, t, cols}
       {:drop, t, cols} -> {:create, t, cols}
+      {:rename_table, from, to, cols} -> {:rename_table, to, from, cols}
       {:alter, t, changes} -> {:alter, t, changes |> Enum.reverse() |> Enum.map(&invert_change/1)}
     end)
   end
@@ -238,14 +284,27 @@ defmodule EctoAutomigrate do
 
     Enum.join(
       [
-        "create table(#{table(t)}#{opts}) do\n#{Enum.join(lines, "\n")}\nend\n"
+        "create #{table(t, opts)} do\n#{Enum.join(lines, "\n")}\nend\n"
         | indexes(t, cols, "create")
       ],
       "\n"
     )
   end
 
-  defp statement({:drop, t, _cols}), do: "drop table(#{table(t)})"
+  defp statement({:drop, t, _cols}), do: "drop #{table(t)}"
+
+  # Postgres keeps index names on a table rename, so the foreign key indexes are rebuilt under the new name.
+  # ponytail: constraint names (old_col_fkey) stay; a later modify of such a column has to name the constraint by hand
+  defp statement({:rename_table, from, to, cols}) do
+    rebuilt =
+      for %{ref: ref, name: name} <- cols, ref do
+        old_name = "#{bare(from)}_#{name}_index"
+
+        "drop_if_exists #{index(to, name, ", name: #{inspect(old_name)}")}\ncreate #{index(to, name)}"
+      end
+
+    Enum.join(["rename #{table(from)}, to: #{table(to)}" | rebuilt], "\n\n")
+  end
 
   # Renames are statements of their own: render runs of them between alter blocks, in order.
   defp statement({:alter, t, changes}) do
@@ -254,20 +313,21 @@ defmodule EctoAutomigrate do
     |> Enum.map_join("\n\n", fn
       [{:rename, _, _} | _] = renames ->
         Enum.map_join(renames, "\n", fn {:rename, from, to} ->
-          "rename table(#{table(t)}), #{inspect(from.name)}, to: #{inspect(to.name)}"
+          "rename #{table(t)}, #{inspect(from.name)}, to: #{inspect(to.name)}"
         end)
 
       changes ->
-        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop")
+        # drop_if_exists: the table may predate the indexes, or come from --baseline.
+        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists")
         creates = indexes(t, for({:add, c} <- changes, do: c), "create")
-        alter = "alter table(#{table(t)}) do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
+        alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
         Enum.join(drops ++ [alter | creates], "\n\n")
     end)
   end
 
   # ponytail: only foreign keys get an index; a column changed to or from a reference keeps what it had
   defp indexes(t, cols, verb),
-    do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} index(#{table(t)}, [#{inspect(c.name)}])")
+    do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} #{index(t, c.name)}")
 
   defp change({:add, c}), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"
   defp change({:remove, c}), do: "remove #{inspect(c.name)}, #{c.type}#{pk(c)}"
@@ -290,5 +350,22 @@ defmodule EctoAutomigrate do
   defp pk(%{pk: true}), do: ", primary_key: true"
   defp pk(_), do: ""
 
-  defp table(name), do: inspect(String.to_atom(name))
+  defp table(key, opts \\ ""), do: "table(#{source(key)}#{opts})"
+
+  defp index(key, column, opts \\ ""),
+    do:
+      "index(#{inspect(String.to_atom(bare(key)))}, [#{inspect(column)}]#{prefix_opt(key)}#{opts})"
+
+  # The arguments that name a table in table/2 and references/2.
+  defp source(key), do: inspect(String.to_atom(bare(key))) <> prefix_opt(key)
+
+  defp prefix_opt(key) do
+    case prefix(key) do
+      [prefix] -> ", prefix: #{inspect(prefix)}"
+      [] -> ""
+    end
+  end
+
+  defp prefix(key), do: key |> String.split(".", parts: 2) |> Enum.drop(-1)
+  defp bare(key), do: key |> String.split(".", parts: 2) |> List.last()
 end
