@@ -82,7 +82,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         {old, table_renames} = ask_table_renames(old, new, [], [])
         ops = ask_renames(table_renames ++ EctoAutomigrate.diff(old, new), [])
         name = unique(migrations, Macro.underscore(List.first(names) || default_name(ops)))
-        source = EctoAutomigrate.render(Module.concat([repo, Migrations, Macro.camelize(name)]), ops)
+
+        source =
+          EctoAutomigrate.render(Module.concat([repo, Migrations, Macro.camelize(name)]), ops)
 
         if opts[:dry_run] do
           Mix.shell().info(source)
@@ -154,6 +156,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       [{from, to} = candidate | _] ->
         if Mix.shell().yes?("Did you rename table #{from} to #{to}?") do
           renamed = EctoAutomigrate.rename_table(old, from, to)
+
           ask_table_renames(renamed, new, declined, [{:rename_table, from, to, new[to]} | renames])
         else
           ask_table_renames(old, new, [candidate | declined], renames)
