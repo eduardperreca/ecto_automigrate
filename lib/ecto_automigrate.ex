@@ -15,11 +15,13 @@ defmodule EctoAutomigrate do
     add: 2,
     add: 3,
     alter: 2,
+    create: 1,
     create: 2,
     drop: 1,
     modify: 3,
     remove: 2,
     remove: 3,
+    rename: 3,
     timestamps: 1
   ]
 
@@ -142,6 +144,30 @@ defmodule EctoAutomigrate do
     changed ++ for(col <- old, col.name not in names, do: {:remove, col})
   end
 
+  @doc """
+  Column renames the diff can't tell apart from a removal plus an addition:
+  `{table, removed, added}` for each pair of columns in one table that differ
+  only in name.
+  """
+  def rename_candidates(ops) do
+    for {:alter, t, changes} <- ops,
+        {:remove, removed} <- changes,
+        {:add, added} <- changes,
+        %{removed | name: added.name} == added,
+        do: {t, removed, added}
+  end
+
+  @doc "Turns the removal of `from` and the addition of `to` in `table` into a rename."
+  def rename(ops, table, from, to) do
+    Enum.map(ops, fn
+      {:alter, ^table, changes} ->
+        {:alter, table, [{:rename, from, to} | changes -- [{:remove, from}, {:add, to}]]}
+
+      op ->
+        op
+    end)
+  end
+
   defp by_refs(ops) do
     ops = Enum.sort_by(ops, &elem(&1, 1))
     by_refs(ops, MapSet.new(ops, &elem(&1, 1)), [])
@@ -197,6 +223,7 @@ defmodule EctoAutomigrate do
   defp invert_change({:add, col}), do: {:remove, col}
   defp invert_change({:remove, col}), do: {:add, col}
   defp invert_change({:modify, col, prev}), do: {:modify, prev, col}
+  defp invert_change({:rename, from, to}), do: {:rename, to, from}
 
   defp statements(ops), do: Enum.map_join(ops, "\n\n", &statement/1)
 
@@ -206,15 +233,41 @@ defmodule EctoAutomigrate do
         do: {"", cols -- [@default_pk]},
         else: {", primary_key: false", cols}
 
-    {stamps, cols} = timestamps(cols)
-    lines = Enum.map(cols, &"add #{inspect(&1.name)}, #{&1.type}#{pk(&1)}") ++ stamps
-    "create table(#{table(t)}#{opts}) do\n#{Enum.join(lines, "\n")}\nend"
+    {stamps, rest} = timestamps(cols)
+    lines = Enum.map(rest, &"add #{inspect(&1.name)}, #{&1.type}#{pk(&1)}") ++ stamps
+
+    Enum.join(
+      [
+        "create table(#{table(t)}#{opts}) do\n#{Enum.join(lines, "\n")}\nend\n"
+        | indexes(t, cols, "create")
+      ],
+      "\n"
+    )
   end
 
   defp statement({:drop, t, _cols}), do: "drop table(#{table(t)})"
 
-  defp statement({:alter, t, changes}),
-    do: "alter table(#{table(t)}) do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
+  # Renames are statements of their own: render runs of them between alter blocks, in order.
+  defp statement({:alter, t, changes}) do
+    changes
+    |> Enum.chunk_by(&match?({:rename, _, _}, &1))
+    |> Enum.map_join("\n\n", fn
+      [{:rename, _, _} | _] = renames ->
+        Enum.map_join(renames, "\n", fn {:rename, from, to} ->
+          "rename table(#{table(t)}), #{inspect(from.name)}, to: #{inspect(to.name)}"
+        end)
+
+      changes ->
+        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop")
+        creates = indexes(t, for({:add, c} <- changes, do: c), "create")
+        alter = "alter table(#{table(t)}) do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
+        Enum.join(drops ++ [alter | creates], "\n\n")
+    end)
+  end
+
+  # ponytail: only foreign keys get an index; a column changed to or from a reference keeps what it had
+  defp indexes(t, cols, verb),
+    do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} index(#{table(t)}, [#{inspect(c.name)}])")
 
   defp change({:add, c}), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"
   defp change({:remove, c}), do: "remove #{inspect(c.name)}, #{c.type}#{pk(c)}"

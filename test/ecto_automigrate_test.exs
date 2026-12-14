@@ -78,6 +78,8 @@ defmodule EctoAutomigrateTest do
              "create table(:tags, primary_key: false) do\n      add :id, :binary_id, primary_key: true"
 
     assert src =~ "create table(:posts_tags, primary_key: false)"
+    assert src =~ "create index(:posts, [:user_id])"
+    assert src =~ "create index(:posts_tags, [:tag_id])"
     assert src =~ "def change do"
     assert {:ok, _} = Code.string_to_quoted(src)
   end
@@ -103,6 +105,38 @@ defmodule EctoAutomigrateTest do
              "def down do\n    create table(:legacy) do\n    end\n\n    alter table(:users) do\n      add :nickname, :string\n      modify :email, :text, from: :string"
 
     assert src =~ "drop table(:legacy)"
+  end
+
+  test "a confirmed rename replaces remove + add, and is undone last" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    user_id = %{name: :user_id, type: "references(:users)", pk: false, ref: "users"}
+    old = %{"users" => [id], "posts" => [id, user_id]}
+
+    new = %{
+      "users" => [id],
+      "posts" => [id, %{user_id | name: :author_id}, %{user_id | name: :editor_id}]
+    }
+
+    ops = diff(old, new)
+
+    assert [{"posts", ^user_id, %{name: :author_id} = to}, {"posts", ^user_id, _}] =
+             rename_candidates(ops)
+
+    ops = rename(ops, "posts", user_id, to)
+    assert rename_candidates(ops) == []
+
+    src = render(Repo.Migrations.Rename, ops ++ [{:drop, "legacy", [id]}])
+    [up, down] = String.split(src, "def down")
+
+    assert up =~
+             "rename table(:posts), :user_id, to: :author_id\n\n    alter table(:posts) do\n      add :editor_id"
+
+    assert up =~ "create index(:posts, [:editor_id])"
+
+    assert down =~
+             "drop index(:posts, [:editor_id])\n\n    alter table(:posts) do\n      remove :editor_id"
+
+    assert down =~ "end\n\n    rename table(:posts), :author_id, to: :user_id"
   end
 
   test "no changes, no ops" do

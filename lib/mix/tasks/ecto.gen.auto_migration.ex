@@ -9,6 +9,8 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       mix ecto.gen.auto_migration [name]
 
   The name defaults to one derived from the changes, such as `create_posts`.
+  When a column disappears and another of the same type appears in the same
+  table, the task asks whether it was renamed, so that its data is kept.
   The snapshot lives next to the migrations, in
   `priv/repo/schema_snapshot.exs`. Commit it with the migration.
 
@@ -60,6 +62,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         )
 
       true ->
+        ops = ask_renames(ops, [])
         name = Macro.underscore(List.first(names) || default_name(ops))
         name = unique(migrations, name)
         module = Module.concat([repo, Migrations, Macro.camelize(name)])
@@ -116,6 +119,18 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, contents)
     Mix.shell().info([:green, "* writing ", :reset, path])
+  end
+
+  defp ask_renames(ops, declined) do
+    case EctoAutomigrate.rename_candidates(ops) -- declined do
+      [] ->
+        ops
+
+      [{t, from, to} = candidate | _] ->
+        if Mix.shell().yes?("Did you rename #{t}.#{from.name} to #{t}.#{to.name}?"),
+          do: ask_renames(EctoAutomigrate.rename(ops, t, from, to), declined),
+          else: ask_renames(ops, [candidate | declined])
+    end
   end
 
   defp default_name([{kind, table, _} | rest]),
