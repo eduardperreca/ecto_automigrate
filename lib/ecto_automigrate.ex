@@ -178,12 +178,10 @@ defmodule EctoAutomigrate do
         "def change do\n#{statements(ops)}\nend"
       end
 
-    IO.iodata_to_binary([
-      Code.format_string!("defmodule #{inspect(module)} do\nuse Ecto.Migration\n\n#{body}\nend",
-        locals_without_parens: @dsl
-      ),
-      "\n"
-    ])
+    "defmodule #{inspect(module)} do\nuse Ecto.Migration\n\n#{body}\nend"
+    |> Code.format_string!(locals_without_parens: @dsl)
+    |> IO.iodata_to_binary()
+    |> Kernel.<>("\n")
   end
 
   defp invert(ops) do

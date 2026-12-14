@@ -43,8 +43,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
 
     new = EctoAutomigrate.snapshot(schemas())
-    old = load(snapshot_path, migrations, opts)
-    ops = EctoAutomigrate.diff(old, new)
+
+    ops =
+      if opts[:baseline], do: [], else: EctoAutomigrate.diff(load(snapshot_path, migrations), new)
 
     cond do
       opts[:baseline] ->
@@ -81,11 +82,8 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     Enum.filter(modules, &(Code.ensure_loaded?(&1) and function_exported?(&1, :__schema__, 1)))
   end
 
-  defp load(path, migrations, opts) do
+  defp load(path, migrations) do
     cond do
-      opts[:baseline] ->
-        %{}
-
       File.exists?(path) ->
         {%{version: 1, tables: tables}, _} = Code.eval_file(path)
         Map.new(tables)
