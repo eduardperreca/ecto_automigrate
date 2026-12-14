@@ -19,23 +19,33 @@ defmodule MyApp.Repo.Migrations.CreateCommentsAndMore do
       timestamps()
     end
 
+    create index(:comments, [:post_id])
+
+    rename table(:posts), :body, to: :content
+
     alter table(:posts) do
       add :views, :integer
-      remove :body, :string
     end
   end
 end
 ```
 
-The generated file is an ordinary migration: read it, add the indexes,
-`null: false` and defaults your schemas can't express, then run
+The generated file is an ordinary migration: read it, add the unique
+indexes, `null: false` and defaults your schemas can't express, then run
 `mix ecto.migrate` as usual.
+
+When a column disappears and another one of the same type shows up in the
+same table, the task asks before it throws the data away:
+
+```console
+Did you rename posts.body to posts.content? [Yn]
+```
 
 ## Install
 
 ```elixir
 def deps do
-  [{:ecto_automigrate, "~> 0.1", only: :dev, runtime: false}]
+  [{:ecto_automigrate, "~> 0.2", only: :dev, runtime: false}]
 end
 ```
 
@@ -73,7 +83,8 @@ it, then run `--check` to confirm that the snapshot matches the schemas.
 
 - Created and dropped tables, created in dependency order
 - Added, removed and retyped columns (`modify ... from:`, so rollback works)
-- `belongs_to` as `references/2`, including `:binary_id` and custom keys
+- Column renames, after asking
+- `belongs_to` as `references/2` plus an index, including `:binary_id` and custom keys
 - `many_to_many` join tables given as a table name
 - `@primary_key` settings, `source:` column names, `timestamps/1`
 - `Ecto.Enum`, custom `Ecto.Type`s, arrays and maps (stored as their underlying type)
@@ -81,14 +92,16 @@ it, then run `--check` to confirm that the snapshot matches the schemas.
 - Several schemas over the same table are merged
 
 Migrations use `change/0`, or `up/0` and `down/0` when a table is dropped,
-so every generated migration can be rolled back.
+so every generated migration can be rolled back. CI checks exactly that on
+Postgres: it generates migrations for a sample app, runs them, rolls them
+all back and runs them again ([e2e/run.sh](e2e/run.sh)).
 
 ## Limitations
 
-- **Renames look like a remove plus an add.** Turn them into `rename/3` by
-  hand, or the column's data is lost.
-- **No indexes, constraints, `null:` or defaults.** Schemas don't declare
-  them, so add them to the generated file.
+- **Table renames look like a drop plus a create.** Turn them into
+  `rename table(:old), to: table(:new)` by hand, or the data is lost.
+- **No unique indexes, constraints, `null:` or defaults.** Schemas don't
+  declare them, so add them to the generated file.
 - **Type changes Postgres can't cast** (say `:string` to `:integer`) fail at
   migrate time. Replace the `modify` with an `execute` that adds a `USING`
   clause.

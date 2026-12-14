@@ -1,7 +1,7 @@
 defmodule EctoAutomigrate.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source_url "https://github.com/eduardperreca/ecto_automigrate"
 
   def project do
@@ -14,7 +14,7 @@ defmodule EctoAutomigrate.MixProject do
       package: [licenses: ["MIT"], links: %{"GitHub" => @source_url}],
       docs: [
         main: "readme",
-        extras: ["README.md"],
+        extras: ["README.md", "CHANGELOG.md"],
         source_url: @source_url,
         source_ref: "v#{@version}"
       ]
