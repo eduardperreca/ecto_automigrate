@@ -30,6 +30,14 @@ defmodule Sample.Post do
   end
 end
 
+defmodule Sample.Review do
+  use Ecto.Schema
+
+  schema "reviews" do
+    belongs_to :user, Sample.User
+  end
+end
+
 defmodule Sample.Customer do
   use Ecto.Schema
 

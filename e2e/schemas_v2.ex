@@ -39,6 +39,15 @@ defmodule Sample.Comment do
   end
 end
 
+defmodule Sample.Review do
+  use Ecto.Schema
+
+  schema "reviews" do
+    belongs_to :author, Sample.User
+    # v3: belongs_to :user, Sample.User
+  end
+end
+
 defmodule Sample.Customer do
   use Ecto.Schema
 
