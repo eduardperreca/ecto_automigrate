@@ -21,6 +21,7 @@ defmodule EctoAutomigrate do
     create: 2,
     drop: 1,
     drop_if_exists: 1,
+    execute: 2,
     modify: 3,
     remove: 2,
     remove: 3,
@@ -293,17 +294,9 @@ defmodule EctoAutomigrate do
 
   defp statement({:drop, t, _cols}), do: "drop #{table(t)}"
 
-  # Postgres keeps index names on a table rename, so the foreign key indexes are rebuilt under the new name.
-  # ponytail: constraint names (old_col_fkey) stay; a later modify of such a column has to name the constraint by hand
   defp statement({:rename_table, from, to, cols}) do
-    rebuilt =
-      for %{ref: ref, name: name} <- cols, ref do
-        old_name = "#{bare(from)}_#{name}_index"
-
-        "drop_if_exists #{index(to, name, ", name: #{inspect(old_name)}")}\ncreate #{index(to, name)}"
-      end
-
-    Enum.join(["rename #{table(from)}, to: #{table(to)}" | rebuilt], "\n\n")
+    follow = for %{ref: ref, name: name} <- cols, ref, do: rename_fk(to, name, {from, name})
+    Enum.join(["rename #{table(from)}, to: #{table(to)}" | follow], "\n\n")
   end
 
   # Renames are statements of their own: render runs of them between alter blocks, in order.
@@ -312,9 +305,17 @@ defmodule EctoAutomigrate do
     |> Enum.chunk_by(&match?({:rename, _, _}, &1))
     |> Enum.map_join("\n\n", fn
       [{:rename, _, _} | _] = renames ->
-        Enum.map_join(renames, "\n", fn {:rename, from, to} ->
-          "rename #{table(t)}, #{inspect(from.name)}, to: #{inspect(to.name)}"
-        end)
+        lines =
+          Enum.map_join(renames, "\n", fn {:rename, from, to} ->
+            "rename #{table(t)}, #{inspect(from.name)}, to: #{inspect(to.name)}"
+          end)
+
+        follow =
+          for {:rename, from, %{ref: ref} = to} <- renames,
+              ref,
+              do: rename_fk(t, to.name, {t, from.name})
+
+        Enum.join([lines | follow], "\n\n")
 
       changes ->
         # drop_if_exists: the table may predate the indexes, or come from --baseline.
@@ -323,6 +324,28 @@ defmodule EctoAutomigrate do
         alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
         Enum.join(drops ++ [alter | creates], "\n\n")
     end)
+  end
+
+  # Postgres keeps the names of indexes and constraints when a table or column is renamed. Ecto derives
+  # them from the current names, so a later migration would miss the old ones or collide with them.
+  defp rename_fk(t, column, {old_t, old_column}) do
+    old = "#{bare(old_t)}_#{old_column}"
+    new = "#{bare(t)}_#{column}"
+
+    Enum.join(
+      [
+        "drop_if_exists #{index(t, column, ", name: #{inspect("#{old}_index")}")}",
+        "create #{index(t, column)}",
+        "execute #{rename_constraint(t, "#{old}_fkey", "#{new}_fkey")}, #{rename_constraint(t, "#{new}_fkey", "#{old}_fkey")}"
+      ],
+      "\n"
+    )
+  end
+
+  # Ecto has no function for this.
+  defp rename_constraint(t, from, to) do
+    table = Enum.map_join(prefix(t) ++ [bare(t)], ".", &~s("#{&1}"))
+    "~s|ALTER TABLE #{table} RENAME CONSTRAINT \"#{from}\" TO \"#{to}\"|"
   end
 
   # ponytail: only foreign keys get an index; a column changed to or from a reference keeps what it had
