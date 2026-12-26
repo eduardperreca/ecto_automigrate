@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Renaming a foreign key column or its table renames the index and the
   constraint too. Before, adding a column under the old name failed with
   `constraint "posts_user_id_fkey" for relation "posts" already exists`.
+- The constraint is renamed with raw SQL, so generated renames now need
+  Postgres and Ecto's default constraint names.
 
 ## 0.3.0
 

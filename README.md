@@ -46,7 +46,7 @@ Did you rename posts.body to posts.content? [Yn]
 
 ```elixir
 def deps do
-  [{:ecto_automigrate, "~> 0.3", only: :dev, runtime: false}]
+  [{:ecto_automigrate, "~> 0.4", only: :dev, runtime: false}]
 end
 ```
 
