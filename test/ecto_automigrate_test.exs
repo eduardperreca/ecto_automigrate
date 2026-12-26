@@ -147,7 +147,12 @@ defmodule EctoAutomigrateTest do
     [up, down] = String.split(src, "def down")
 
     assert up =~
-             "rename table(:posts), :user_id, to: :author_id\n\n    alter table(:posts) do\n      add :editor_id"
+             "rename table(:posts), :user_id, to: :author_id\n\n    drop_if_exists index(:posts, [:author_id], name: \"posts_user_id_index\")\n    create index(:posts, [:author_id])"
+
+    assert up =~
+             ~s(ALTER TABLE "posts" RENAME CONSTRAINT "posts_user_id_fkey" TO "posts_author_id_fkey")
+
+    assert up =~ "alter table(:posts) do\n      add :editor_id"
 
     assert up =~ "create index(:posts, [:editor_id])"
 
@@ -155,6 +160,10 @@ defmodule EctoAutomigrateTest do
              "drop_if_exists index(:posts, [:editor_id])\n\n    alter table(:posts) do\n      remove :editor_id"
 
     assert down =~ "end\n\n    rename table(:posts), :author_id, to: :user_id"
+    assert down =~ "create index(:posts, [:user_id])"
+
+    assert down =~
+             ~s(ALTER TABLE "posts" RENAME CONSTRAINT "posts_author_id_fkey" TO "posts_user_id_fkey")
   end
 
   test "a confirmed table rename keeps the table and the references to it" do
@@ -179,12 +188,23 @@ defmodule EctoAutomigrateTest do
     assert src =~ "def change do\n    rename table(:tags), to: table(:labels)"
   end
 
-  test "rebuilds foreign key indexes under the new table name" do
+  test "a renamed column without a foreign key is only renamed" do
+    from = %{name: :body, type: ":string", pk: false, ref: nil}
+    ops = [{:alter, "posts", [{:rename, from, %{from | name: :content}}]}]
+
+    assert render(Repo.Migrations.Rename, ops) =~
+             "def change do\n    rename table(:posts), :body, to: :content\n  end"
+  end
+
+  test "foreign key indexes and constraints follow a table rename" do
     cols = [%{name: :user_id, type: "references(:users)", pk: false, ref: "users"}]
     src = render(Repo.Migrations.RenamePosts, [{:rename_table, "posts", "articles", cols}])
 
     assert src =~
              "drop_if_exists index(:articles, [:user_id], name: \"posts_user_id_index\")\n    create index(:articles, [:user_id])"
+
+    assert src =~
+             ~s(ALTER TABLE "articles" RENAME CONSTRAINT "posts_user_id_fkey" TO "articles_user_id_fkey")
   end
 
   test "@schema_prefix goes into table, index and references" do

@@ -18,12 +18,18 @@ sql "insert into tags (id, name) values (gen_random_uuid(), 'kept')"
 
 cp schemas_v2.ex lib/schemas.ex
 if mix ecto.gen.auto_migration --check; then echo "--check should fail on changed schemas"; exit 1; fi
-yes | mix ecto.gen.auto_migration # yes: tags -> labels, billing.invoices -> billing.bills, posts.body -> posts.content
+yes | mix ecto.gen.auto_migration # yes: tags -> labels, billing.invoices -> billing.bills, posts.body -> posts.content, reviews.user_id -> reviews.author_id
 mix ecto.migrate
 sql "select content from posts" | grep -q kept || { echo "the column rename lost data"; exit 1; }
 sql "select name from labels" | grep -q kept || { echo "the table rename lost data"; exit 1; }
 sql "select indexname from pg_indexes where schemaname = 'billing'" | grep -q bills_customer_id_index || { echo "the renamed table lost its index"; exit 1; }
+sql "select conname from pg_constraint where conrelid = 'billing.bills'::regclass" | grep -q bills_customer_id_fkey || { echo "the renamed table kept its old constraint name"; exit 1; }
 if grep -q report_view priv/repo/migrations/*; then echo "an ignored schema got a table"; exit 1; fi
+
+# The name of a renamed foreign key is free again: its index and constraint were renamed too.
+sed 's/# v3: //' schemas_v2.ex > lib/schemas.ex
+mix ecto.gen.auto_migration
+mix ecto.migrate
 
 mix ecto.rollback --all
 mix ecto.migrate

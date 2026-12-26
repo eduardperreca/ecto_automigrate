@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Renaming a foreign key column or its table renames the index and the
+  constraint too. Before, adding a column under the old name failed with
+  `constraint "posts_user_id_fkey" for relation "posts" already exists`.
+
 ## 0.3.0
 
 - Ask about table renames too; foreign key indexes are rebuilt under the new
