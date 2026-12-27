@@ -316,7 +316,8 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   # File names, listed rather than globbed: the project path may hold [, { or ?.
   defp migration_files(dir) do
     case File.ls(dir) do
-      {:ok, files} -> Enum.filter(files, &String.ends_with?(&1, ".exs"))
+      # Not .formatter.exs, which mix phx.new puts there.
+      {:ok, files} -> Enum.filter(files, &(&1 =~ ~r/^\d+_.*\.exs$/))
       {:error, _} -> []
     end
   end

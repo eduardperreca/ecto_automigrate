@@ -78,6 +78,14 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     in_fixture("tmp/shared/app", fn -> assert dry_run(Repo) =~ "create table(:notes)" end)
   end
 
+  test "a .formatter.exs next to the migrations isn't one" do
+    File.mkdir_p!("#{@priv}/migrations")
+    File.touch!("#{@priv}/migrations/.formatter.exs")
+    run(["create_notes"])
+    assert [_, "schema_snapshot.exs"] = Enum.sort(File.ls!(@priv))
+    assert [".formatter.exs", _] = migrations()
+  end
+
   test "an app that doesn't load stops the task" do
     assert_raise Mix.Error, ~r/Could not load :no_such_app/, fn ->
       Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoAppRepo)])
