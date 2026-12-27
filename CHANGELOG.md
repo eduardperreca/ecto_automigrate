@@ -25,10 +25,6 @@
   as `[`, `{` or `?`.
 - Abstract tables (`schema "abstract table: comments"`) are skipped instead
   of becoming a table, and a `belongs_to` to one is a plain column.
-- A `belongs_to` to a table no schema of the repo has, but a schema left out
-  with `only:` or `ignore:` does, is a plain column instead of a reference
-  to a table the database may not have, unless the snapshot already has
-  that reference.
 - A rename no longer aborts the migration when the foreign key constraint
   doesn't have Ecto's default name: it is renamed only if it exists. Names
   longer than 63 bytes are looked up as Postgres cut them.
