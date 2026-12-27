@@ -62,7 +62,38 @@ mix ecto.gen.auto_migration              # name derived from the changes
 mix ecto.gen.auto_migration add_views    # or pick one
 mix ecto.gen.auto_migration --dry-run    # print, don't write
 mix ecto.gen.auto_migration --check      # fail if schemas changed without a migration (CI)
+mix ecto.gen.auto_migration --safe       # split it up for a database in use
 ```
+
+**Database in use?** A plain migration builds foreign key indexes and checks
+new foreign keys inside one transaction, which blocks writes to the tables
+involved while it runs. With `--safe` the migration is split in up to four
+files, run in this order:
+
+```console
+$ mix ecto.gen.auto_migration --safe
+* creating priv/repo/migrations/20261227114149_alter_posts_and_more_drop_indexes.exs
+* creating priv/repo/migrations/20261227114150_alter_posts_and_more.exs
+* creating priv/repo/migrations/20261227114151_alter_posts_and_more_add_indexes.exs
+* creating priv/repo/migrations/20261227114152_alter_posts_and_more_validate_foreign_keys.exs
+```
+
+1. `_drop_indexes`: indexes of removed foreign keys, dropped with
+   `concurrently: true`
+2. the changes, with new foreign keys added as `references(..., validate: false)`
+   and foreign key indexes renamed instead of rebuilt
+3. `_add_indexes`: indexes of new foreign keys, created with `concurrently: true`
+4. `_validate_foreign_keys`: `VALIDATE CONSTRAINT` for each new foreign key,
+   which doesn't block writes
+
+The index migrations set `@disable_ddl_transaction` and
+`@disable_migration_lock`, as concurrent index builds need. Files with
+nothing to do are left out, and every file can be rolled back.
+
+`--safe` doesn't make removals, renames or type changes safe, and doesn't
+backfill or add `NOT NULL`: those need a deploy order or a data migration
+only you can write. [Safe Ecto Migrations](https://github.com/fly-apps/safe-ecto-migrations)
+explains how.
 
 **Existing project?** Bring the database up to date with your schemas, then
 run this once:
@@ -109,7 +140,11 @@ it, then run `--check` to confirm that the snapshot matches the schemas.
 Migrations use `change/0`, or `up/0` and `down/0` when a table is dropped,
 so every generated migration can be rolled back. CI checks exactly that on
 Postgres: it generates migrations for a sample app, runs them, rolls them
-all back and runs them again ([e2e/run.sh](e2e/run.sh)).
+all back and runs them again ([e2e/run.sh](e2e/run.sh)). It does this with and
+without `--safe`, and runs [excellent_migrations](https://github.com/Artur-Sulej/excellent_migrations)
+on the result: the `--safe` migrations must pass, with the checks for
+removals, renames, type changes and raw SQL turned off
+([e2e/config/config.exs](e2e/config/config.exs)).
 
 ## Limitations
 
@@ -127,6 +162,9 @@ all back and runs them again ([e2e/run.sh](e2e/run.sh)).
   migrate time. Replace the `modify` with an `execute` that adds a `USING`
   clause.
 - Postgres schemas used as prefixes must exist: create them with `execute`.
+- **`--safe` renames a foreign key index only if it exists.** A table created
+  before 0.2 or recorded with `--baseline` may have none, and still won't
+  after the rename. Without `--safe`, the index is created.
 
 ## Compared to other tools
 

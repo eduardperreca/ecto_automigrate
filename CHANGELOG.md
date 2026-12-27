@@ -7,6 +7,13 @@
   table renamed and altered at once (when more than half of its columns,
   ids and timestamps aside, still match). Same-type column renames are asked
   first.
+- `--safe` splits a migration for a database in use: foreign key indexes are
+  dropped and created with `concurrently: true` in migrations of their own,
+  new foreign keys are added `NOT VALID` and validated in a last migration,
+  and foreign key indexes are renamed instead of rebuilt (#6).
+- CI runs excellent_migrations on the generated migrations of the e2e app,
+  with and without `--safe`. The `--safe` output must pass (#7).
+
 ## 0.4.0
 
 - Renaming a foreign key column or its table renames the index and the
