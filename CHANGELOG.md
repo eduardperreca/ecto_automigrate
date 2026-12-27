@@ -19,9 +19,10 @@
 - The task no longer crashes on migration versions that aren't valid
   dates, such as `00000000000001_init.exs`.
 - Umbrella projects: the task works from the umbrella root, reading the
-  schemas of every app and writing to the `priv` of the repo's `:otp_app`,
-  as `mix ecto.gen.migration` does. Run from one of the apps, it stops
-  with an error instead of missing the other apps' tables.
+  schemas of every app that lists the repo in `:ecto_repos` and writing to
+  the `priv` of the repo's `:otp_app`, as `mix ecto.gen.migration` does.
+  Run from one of the apps, it stops with an error instead of missing the
+  other apps' tables.
 - Migrations are found when the project path holds glob characters such
   as `[`, `{` or `?`.
 - Abstract tables (`schema "abstract table: comments"`) are skipped instead
