@@ -45,6 +45,7 @@ defmodule Sample.Review do
   schema "reviews" do
     belongs_to :author, Sample.User
     # v3: belongs_to :user, Sample.User
+    field :rating, :float
   end
 end
 
@@ -65,6 +66,7 @@ defmodule Sample.Bill do
   schema "bills" do
     field :total, :decimal
     belongs_to :customer, Sample.Customer
+    field :paid_at, :utc_datetime
   end
 end
 

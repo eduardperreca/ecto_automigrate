@@ -15,13 +15,16 @@ mix ecto.gen.auto_migration
 mix ecto.migrate
 sql "insert into posts (title, body, inserted_at, updated_at) values ('t', 'kept', now(), now())"
 sql "insert into tags (id, name) values (gen_random_uuid(), 'kept')"
+sql "insert into reviews (stars) values (4)"
 
 cp schemas_v2.ex lib/schemas.ex
 if mix ecto.gen.auto_migration --check; then echo "--check should fail on changed schemas"; exit 1; fi
-yes | mix ecto.gen.auto_migration # yes: tags -> labels, billing.invoices -> billing.bills, posts.body -> posts.content, reviews.user_id -> reviews.author_id
+yes | mix ecto.gen.auto_migration # yes: tags -> labels, billing.invoices -> billing.bills (and a new column), posts.body -> posts.content, reviews.user_id -> reviews.author_id, reviews.stars -> reviews.rating (and :integer -> :float)
 mix ecto.migrate
 sql "select content from posts" | grep -q kept || { echo "the column rename lost data"; exit 1; }
 sql "select name from labels" | grep -q kept || { echo "the table rename lost data"; exit 1; }
+sql "select rating from reviews" | grep -q 4 || { echo "the rename and retype lost data"; exit 1; }
+sql "select paid_at from billing.bills"
 sql "select indexname from pg_indexes where schemaname = 'billing'" | grep -q bills_customer_id_index || { echo "the renamed table lost its index"; exit 1; }
 sql "select conname from pg_constraint where conrelid = 'billing.bills'::regclass" | grep -q bills_customer_id_fkey || { echo "the renamed table kept its old constraint name"; exit 1; }
 if grep -q report_view priv/repo/migrations/*; then echo "an ignored schema got a table"; exit 1; fi
