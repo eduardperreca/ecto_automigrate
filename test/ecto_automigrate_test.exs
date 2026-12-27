@@ -122,6 +122,35 @@ defmodule EctoAutomigrateTest do
     assert {:ok, _} = Code.string_to_quoted(src)
   end
 
+  test "a column a new table references is added before that table is created" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    uuid = %{name: :uuid, type: ":binary_id", pk: false, ref: nil}
+    ref = fn table, type -> %{name: :"#{table}_id", type: type, pk: false, ref: table} end
+
+    user_uuid = %{
+      ref.("users", "references(:users, column: :uuid, type: :binary_id)")
+      | name: :user_uuid
+    }
+
+    old = %{"users" => [id], "posts" => [id]}
+
+    new = %{
+      "users" => [id, uuid],
+      "comments" => [id, user_uuid],
+      # Referenced both ways: posts.id exists, posts.category_id needs categories first.
+      "categories" => [id, ref.("posts", "references(:posts)")],
+      "posts" => [id, ref.("categories", "references(:categories)")]
+    }
+
+    assert [
+             {:create, "categories", _},
+             {:alter, "users", _},
+             {:create, "comments", _},
+             {:alter, "posts", _}
+           ] =
+             diff(old, new)
+  end
+
   test "alters, and uses up/down when a table is dropped" do
     old = %{
       "users" => [

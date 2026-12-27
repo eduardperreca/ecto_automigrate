@@ -140,7 +140,8 @@ defmodule EctoAutomigrate do
 
   @doc """
   Diffs two snapshots into a list of operations, ordered so that a table is
-  created before the tables that reference it and dropped after them.
+  created before the tables that reference it and dropped after them, and a
+  column is added before a new table references it.
   """
   def diff(old, new) do
     creates = for {t, cols} <- new, not Map.has_key?(old, t), do: {:create, t, cols}
@@ -153,7 +154,22 @@ defmodule EctoAutomigrate do
           changes != [],
           do: {:alter, t, changes}
 
-    by_refs(creates) ++ alters ++ Enum.reverse(by_refs(drops))
+    # A new table can reference a column added to an existing one: that alter goes with the creates.
+    referenced = for {:create, _, cols} <- creates, c <- cols, c.ref, do: {c.ref, ref_column(c)}
+
+    {early, alters} =
+      Enum.split_with(alters, fn {:alter, t, changes} ->
+        Enum.any?(for {:add, c} <- changes, do: {t, c.name} in referenced)
+      end)
+
+    by_refs(creates ++ early) ++ alters ++ Enum.reverse(by_refs(drops))
+  end
+
+  defp ref_column(%{type: type}) do
+    case Regex.run(~r/column: :(\w+)/, type) do
+      [_, column] -> String.to_atom(column)
+      nil -> :id
+    end
   end
 
   defp alter(old, new) do
@@ -264,10 +280,13 @@ defmodule EctoAutomigrate do
     by_refs(ops, MapSet.new(ops, &elem(&1, 1)), [])
   end
 
+  defp cols({:alter, _, changes}), do: Enum.map(changes, &elem(&1, 1))
+  defp cols({_, _, cols}), do: cols
+
   defp by_refs([], _pending, acc), do: Enum.reverse(acc)
 
   defp by_refs(ops, pending, acc) do
-    ready? = fn {_, t, cols} -> Enum.all?(cols, &(&1.ref == t or &1.ref not in pending)) end
+    ready? = fn op -> Enum.all?(cols(op), &(&1.ref == elem(op, 1) or &1.ref not in pending)) end
 
     case Enum.split_with(ops, ready?) do
       # ponytail: a reference cycle is emitted as-is; one foreign key then has to move to a later alter by hand

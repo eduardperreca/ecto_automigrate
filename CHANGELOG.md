@@ -28,6 +28,10 @@
   have.
 - A rename no longer aborts the migration when the foreign key constraint
   doesn't have Ecto's default name: it is renamed only if it exists.
+- A new table that references a column added to an existing table in the
+  same migration (`belongs_to ..., references: :uuid`) is created after that
+  column is added. Postgres still needs a unique index on the column, which
+  you add by hand.
 
 ## 0.4.0
 
