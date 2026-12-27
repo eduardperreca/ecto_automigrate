@@ -146,7 +146,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         {%{version: 1, tables: tables}, _} = Code.eval_file(path)
         Map.new(tables)
 
-      Path.wildcard(Path.join(migrations, "*.exs")) != [] ->
+      migration_files(migrations) != [] ->
         Mix.raise("""
         No snapshot at #{path}, but the repo already has migrations.
         Run mix ecto.gen.auto_migration --baseline once (with the database
@@ -234,12 +234,11 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
     latest =
       dir
-      |> Path.join("*.exs")
-      |> Path.wildcard()
+      |> migration_files()
       |> Enum.flat_map(fn file ->
         # ponytail: versions that aren't valid dates (00000000000001_init.exs) are skipped; an invalid one later than now could be reused
         with [y, mo, d, h, mi, s] <-
-               Regex.run(~r/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/, Path.basename(file),
+               Regex.run(~r/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/, file,
                  capture: :all_but_first
                ),
              {:ok, version} <- NaiveDateTime.from_iso8601("#{y}-#{mo}-#{d}T#{h}:#{mi}:#{s}") do
@@ -257,11 +256,22 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   # no two migrations end up with the same module.
   defp unique(dir, name, n \\ 1) do
     candidate = if n == 1, do: name, else: "#{name}_#{n}"
-    pattern = "*_#{candidate}{,_drop_indexes,_add_indexes,_validate_foreign_keys}.exs"
 
-    if Path.wildcard(Path.join(dir, pattern)) == [],
-      do: candidate,
-      else: unique(dir, name, n + 1)
+    taken =
+      for suffix <- ["", "_drop_indexes", "_add_indexes", "_validate_foreign_keys"],
+          do: "_#{candidate}#{suffix}.exs"
+
+    if Enum.any?(migration_files(dir), &String.ends_with?(&1, taken)),
+      do: unique(dir, name, n + 1),
+      else: candidate
+  end
+
+  # File names, listed rather than globbed: the project path may hold [, { or ?.
+  defp migration_files(dir) do
+    case File.ls(dir) do
+      {:ok, files} -> Enum.filter(files, &String.ends_with?(&1, ".exs"))
+      {:error, _} -> []
+    end
   end
 
   defp summary(ops) do

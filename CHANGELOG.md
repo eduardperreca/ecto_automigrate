@@ -21,6 +21,8 @@
 - Umbrella projects: the task works from the umbrella root, reading the
   schemas of the repo's `:otp_app` and writing to that app's `priv`, as
   `mix ecto.gen.migration` does.
+- Migrations are found when the project path holds glob characters such
+  as `[`, `{` or `?`.
 - Abstract tables (`schema "abstract table: comments"`) are skipped instead
   of becoming a table.
 - A `belongs_to` to a schema left out of the repo with `only:` or `ignore:`

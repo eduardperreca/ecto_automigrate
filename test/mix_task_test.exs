@@ -1,10 +1,11 @@
 defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
   use ExUnit.Case
 
-  @priv "tmp/repo"
+  # Glob characters in the path: it must be listed, not matched.
+  @priv "tmp/[x]/repo"
 
   defmodule Repo do
-    def config, do: [otp_app: :ecto_automigrate, priv: "tmp/repo"]
+    def config, do: [otp_app: :ecto_automigrate, priv: "tmp/[x]/repo"]
     def __adapter__, do: nil
   end
 
@@ -25,7 +26,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
 
   defp run(args), do: Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(Repo) | args])
 
-  defp migrations, do: @priv |> Path.join("migrations/*.exs") |> Path.wildcard() |> Enum.sort()
+  defp migrations, do: "#{@priv}/migrations" |> File.ls!() |> Enum.sort()
 
   test "versions go after the newest one, even if it isn't a valid date" do
     File.mkdir_p!("#{@priv}/migrations")
@@ -36,7 +37,17 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     File.write!("#{@priv}/schema_snapshot.exs", "%{version: 1, tables: [{\"gone\", []}]}")
     run(["drop_gone"])
 
-    assert List.last(migrations()) == "#{@priv}/migrations/29990101000001_drop_gone.exs"
+    assert List.last(migrations()) == "29990101000001_drop_gone.exs"
+  end
+
+  test "existing migrations are found under a path with glob characters" do
+    File.mkdir_p!("#{@priv}/migrations")
+    File.touch!("#{@priv}/migrations/29990101000000_drop_gone.exs")
+    assert_raise Mix.Error, ~r/--baseline/, fn -> run([]) end
+
+    File.write!("#{@priv}/schema_snapshot.exs", "%{version: 1, tables: [{\"gone\", []}]}")
+    run(["drop_gone"])
+    assert List.last(migrations()) == "29990101000001_drop_gone_2.exs"
   end
 
   # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
