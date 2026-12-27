@@ -222,10 +222,13 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     String.replace(base, ".", "_") <> if(rest == [], do: "", else: "_and_more")
   end
 
+  # Also checks the names --safe adds (see EctoAutomigrate.render_safe/2), so
+  # no two migrations end up with the same module.
   defp unique(dir, name, n \\ 1) do
     candidate = if n == 1, do: name, else: "#{name}_#{n}"
+    pattern = "*_#{candidate}{,_drop_indexes,_add_indexes,_validate_foreign_keys}.exs"
 
-    if Path.wildcard(Path.join(dir, "*_#{candidate}.exs")) == [],
+    if Path.wildcard(Path.join(dir, pattern)) == [],
       do: candidate,
       else: unique(dir, name, n + 1)
   end
