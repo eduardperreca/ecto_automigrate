@@ -281,6 +281,10 @@ defmodule EctoAutomigrateTest do
     cols = [%{name: :user_id, type: "references(:users)", pk: false, ref: "users"}]
     src = render(Repo.Migrations.RenamePosts, [{:rename_table, "posts", "articles", cols}])
 
+    # Only if it exists: it may have another name.
+    assert src =~
+             ~s(IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_user_id_fkey' AND conrelid = '"articles"'::regclass\) THEN)
+
     assert src =~
              "drop_if_exists index(:articles, [:user_id], name: \"posts_user_id_index\")\n    create index(:articles, [:user_id])"
 
