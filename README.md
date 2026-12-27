@@ -114,8 +114,8 @@ config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
 config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
 ```
 
-A `belongs_to` to a schema the repo doesn't have becomes a plain column,
-without a foreign key.
+A `belongs_to` to a schema left out with `only:` or `ignore:` becomes a
+plain column, without a foreign key.
 
 ## How it works
 

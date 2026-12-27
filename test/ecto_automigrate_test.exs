@@ -94,10 +94,13 @@ defmodule EctoAutomigrateTest do
            ]
   end
 
-  test "a belongs_to to a schema outside the set is a plain column" do
-    snap = snapshot([Post, Tag])
+  test "a belongs_to to a schema left out of the repo is a plain column" do
+    snap = snapshot([Post, Tag], [User])
     assert Map.keys(snap) == ["posts", "posts_tags", "tags"]
     assert %{type: ":bigint", ref: nil} = Enum.find(snap["posts"], &(&1.name == :user_id))
+
+    # One that is just elsewhere, say in a library, keeps its reference.
+    assert %{ref: "users"} = Enum.find(snapshot([Post, Tag])["posts"], &(&1.name == :user_id))
   end
 
   test "abstract tables are skipped" do
