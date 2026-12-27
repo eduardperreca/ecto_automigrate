@@ -75,8 +75,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     migrations = Path.join(priv, "migrations")
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
     {schemas, left_out} = schemas(repo, app)
-    new = EctoAutomigrate.snapshot(schemas, left_out)
-    old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
+    old = if !opts[:baseline], do: load(snapshot_path, migrations)
+    new = EctoAutomigrate.snapshot(schemas, left_out, old || %{})
+    old = old || new
     ops = EctoAutomigrate.diff(old, new)
 
     cond do

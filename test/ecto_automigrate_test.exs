@@ -137,6 +137,12 @@ defmodule EctoAutomigrateTest do
              Enum.find(snap["posts"], &(&1.name == :user_id))
   end
 
+  test "an existing reference to a left-out schema is kept" do
+    old = %{"posts" => [%{name: :user_id, type: "references(:users)", pk: false, ref: "users"}]}
+    snap = snapshot([Post, Tag], [User], old)
+    assert %{ref: "users"} = Enum.find(snap["posts"], &(&1.name == :user_id))
+  end
+
   test "abstract tables are skipped" do
     assert Map.keys(snapshot([Comment, User])) == ["users"]
   end
