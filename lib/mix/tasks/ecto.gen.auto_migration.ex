@@ -57,8 +57,12 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
     # An umbrella app keeps its lockfile at the root (../../mix.lock). Run there, only some apps'
     # schemas would be read, and the tables of the others dropped.
-    # ponytail: a standalone project with its lockfile elsewhere is taken for one too
-    if Path.dirname(Path.expand(Mix.Project.config()[:lockfile])) != File.cwd!() do
+    root = Path.dirname(Path.expand(Mix.Project.config()[:lockfile]))
+
+    # ponytail: reads the root mix.exs as text; one that names apps_path only in a comment counts too
+    with true <- root != File.cwd!(),
+         {:ok, mix_exs} <- File.read(Path.join(root, "mix.exs")),
+         true <- mix_exs =~ "apps_path" do
       Mix.raise(
         "Run mix ecto.gen.auto_migration from the umbrella root, not from one of its apps."
       )

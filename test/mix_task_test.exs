@@ -65,6 +65,19 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     assert List.last(migrations()) == "29990101000001_drop_gone.exs"
   end
 
+  test "a lockfile elsewhere, without an umbrella, is fine" do
+    File.mkdir_p!("tmp/shared/app")
+
+    File.write!("tmp/shared/app/mix.exs", """
+    defmodule SharedApp.MixProject do
+      use Mix.Project
+      def project, do: [app: :app, version: "0.1.0", lockfile: "../mix.lock"]
+    end
+    """)
+
+    in_fixture("tmp/shared/app", fn -> assert dry_run(Repo) =~ "create table(:notes)" end)
+  end
+
   test "an app that doesn't load stops the task" do
     assert_raise Mix.Error, ~r/Could not load :no_such_app/, fn ->
       Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoAppRepo)])
@@ -114,7 +127,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     """)
   end
 
-  defp in_umbrella(dir \\ "tmp/umbrella", fun) do
+  defp in_fixture(dir \\ "tmp/umbrella", fun) do
     # Compiling the umbrella prunes the code path to its deps, which are none: load what the
     # task needs first, and put the path back after.
     for app <- [:ecto, :ecto_automigrate, :mix],
@@ -153,7 +166,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     Application.put_env(:solo, :ecto_repos, [SoloRepo])
     on_exit(fn -> for app <- [:other, :solo], do: Application.delete_env(app, :ecto_repos) end)
 
-    in_umbrella(fn ->
+    in_fixture(fn ->
       child = dry_run(ChildRepo)
       assert child =~ "create table(:notes)"
       assert child =~ "create table(:labels)"
@@ -166,7 +179,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
 
     # Run in one app only, it would miss the tables of the others.
     assert_raise Mix.Error, ~r/umbrella root/, fn ->
-      in_umbrella("tmp/umbrella/apps/child", fn -> dry_run(ChildRepo) end)
+      in_fixture("tmp/umbrella/apps/child", fn -> dry_run(ChildRepo) end)
     end
   end
 end
