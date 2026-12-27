@@ -120,6 +120,14 @@ and list the repo in `:ecto_repos` of every app with schemas on it (Phoenix
 umbrellas list it only in the repo's own app). The tables of an app that
 doesn't would be dropped; the task warns when a migration drops tables.
 
+## Guides
+
+- [Getting started](guides/getting_started.md)
+- [Existing projects](guides/existing_projects.md)
+- [Renames and edits by hand](guides/renames_and_edits.md)
+- [Migrations for a database in use](guides/safe_migrations.md)
+- [Checking in CI](guides/ci.md)
+
 ## How it works
 
 Next to your migrations sits `priv/repo/schema_snapshot.exs`: the tables your
