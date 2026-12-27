@@ -35,9 +35,9 @@ defmodule EctoAutomigrate do
 
   A reference to a table that isn't in the snapshot but belongs to a schema
   in `left_out` (those the repo leaves out with `only:` or `ignore:`) is a
-  plain column.
+  plain column, unless `old`, the previous snapshot, already has it.
   """
-  def snapshot(schemas, left_out \\ []) do
+  def snapshot(schemas, left_out \\ [], old \\ %{}) do
     snap =
       schemas
       |> Enum.filter(&(&1.__schema__(:source) && not abstract?(&1)))
@@ -53,15 +53,16 @@ defmodule EctoAutomigrate do
           key(schema) not in Map.keys(snap),
           do: key(schema)
 
-    Map.new(snap, fn {t, cols} -> {t, Enum.map(cols, &unref(&1, outside))} end)
+    Map.new(snap, fn {t, cols} -> {t, Enum.map(cols, &unref(&1, outside, old[t] || []))} end)
   end
 
-  defp unref(%{plain: plain} = col, outside) do
+  defp unref(%{plain: plain} = col, outside, old) do
     col = Map.delete(col, :plain)
-    if col.ref in outside, do: %{col | type: plain, ref: nil}, else: col
+    kept? = Enum.any?(old, &(&1.name == col.name and &1.ref == col.ref))
+    if col.ref in outside and not kept?, do: %{col | type: plain, ref: nil}, else: col
   end
 
-  defp unref(col, _outside), do: col
+  defp unref(col, _outside, _old), do: col
 
   # Abstract tables (`schema "abstract table: comments"`) only describe the tables that use them.
   defp abstract?(schema), do: String.starts_with?(schema.__schema__(:source), "abstract table:")
@@ -108,7 +109,7 @@ defmodule EctoAutomigrate do
   defp key(nil, source), do: source
   defp key(prefix, source), do: "#{prefix}.#{source}"
 
-  # plain: the type as a plain column, see snapshot/2.
+  # plain: the type as a plain column, see snapshot/3.
   # ponytail: a reference from a prefixed table to an unprefixed one gets the owner's prefix, as Ecto defaults to; add prefix: "public" by hand
   defp ref_code(related, key, key_type) do
     type = migration_type(key_type)
