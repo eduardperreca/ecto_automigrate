@@ -30,7 +30,8 @@
   longer than 63 bytes are looked up as Postgres cut them.
 - A new table that references a column added to an existing table in the
   same migration (`belongs_to ..., references: :uuid`) is created after that
-  column is added. Postgres still needs a unique index on the column, which
+  column is added, in an alter of its own before the rest of that table's
+  changes. Postgres still needs a unique index on the column, which
   you add by hand.
 - Repos with `migration_primary_key`, `migration_timestamps` or
   `migration_foreign_key` in their config: the generated migration left the

@@ -184,6 +184,61 @@ defmodule EctoAutomigrateTest do
     assert src =~ "add :user_id, references(:users)"
   end
 
+  test "an alter that also references a new table is split around it" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    uuid = %{name: :uuid, type: ":binary_id", pk: false, ref: nil}
+    to_uuid = "references(:users, column: :uuid, type: :binary_id)"
+    user_uuid = %{name: :user_uuid, type: to_uuid, pk: false, ref: "users"}
+
+    ref = fn table ->
+      %{name: :"#{table}_id", type: "references(:#{table})", pk: false, ref: table}
+    end
+
+    old = %{"users" => [id]}
+
+    # posts only needs users.id, which exists; comments needs users.uuid.
+    new = %{
+      "users" => [id, uuid, ref.("posts")],
+      "posts" => [id, ref.("users")],
+      "comments" => [id, user_uuid]
+    }
+
+    assert [
+             {:alter, "users", [{:add, ^uuid}]},
+             {:create, "comments", _},
+             {:create, "posts", _},
+             {:alter, "users", [{:add, %{name: :posts_id}}]}
+           ] = diff(old, new)
+
+    # A true cycle: users.comments_id needs comments, comments needs users.uuid.
+    new = %{"users" => [id, uuid, ref.("comments")], "comments" => [id, user_uuid]}
+
+    assert [
+             {:alter, "users", [{:add, ^uuid}]},
+             {:create, "comments", _},
+             {:alter, "users", [{:add, %{name: :comments_id}}]}
+           ] = diff(old, new)
+  end
+
+  test "a rename touches only the alter that holds the column" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    body = %{name: :body, type: ":string", pk: false, ref: nil}
+    content = %{body | name: :content}
+    uuid = %{name: :uuid, type: ":binary_id", pk: false, ref: nil}
+    to_uuid = "references(:users, column: :uuid, type: :binary_id)"
+    user_uuid = %{name: :user_uuid, type: to_uuid, pk: false, ref: "users"}
+
+    ops =
+      diff(%{"users" => [id, body]}, %{
+        "users" => [id, uuid, content],
+        "comments" => [id, user_uuid]
+      })
+
+    [{"users", ^body, ^content} | _] = rename_candidates(ops)
+    renamed = rename(ops, "users", body, content)
+    assert length(for {:alter, _, changes} <- renamed, {:rename, _, _} <- changes, do: 1) == 1
+  end
+
   test "alters, and uses up/down when a table is dropped" do
     old = %{
       "users" => [
