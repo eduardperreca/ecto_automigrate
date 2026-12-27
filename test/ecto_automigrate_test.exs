@@ -55,6 +55,16 @@ defmodule EctoAutomigrateTest do
     end
   end
 
+  # Ecto's polymorphic pattern: only the tables named in the associations exist.
+  defmodule Comment do
+    use Ecto.Schema
+
+    schema "abstract table: comments" do
+      field :assoc_id, :integer
+      field :body, :string
+    end
+  end
+
   import EctoAutomigrate
 
   test "snapshot maps schemas to tables" do
@@ -82,6 +92,10 @@ defmodule EctoAutomigrateTest do
              "references(:posts)",
              "references(:tags, type: :binary_id)"
            ]
+  end
+
+  test "abstract tables are skipped" do
+    assert Map.keys(snapshot([Comment, User])) == ["users"]
   end
 
   test "creates referenced tables first and renders idiomatic create" do
