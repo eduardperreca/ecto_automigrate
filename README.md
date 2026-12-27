@@ -122,6 +122,26 @@ all back and runs them again ([e2e/run.sh](e2e/run.sh)).
   clause.
 - Postgres schemas used as prefixes must exist: create them with `execute`.
 
+## Compared to other tools
+
+- [Ash](https://ash-hq.org) generates migrations with
+  `mix ash_postgres.generate_migrations`, from Ash resources. It is the most
+  complete option if your app is built on Ash. ecto_automigrate works on plain
+  `Ecto.Schema` modules.
+- [yacto](https://github.com/gumi/yacto) also generates migrations, but
+  schemas must `use Yacto.Schema` and declare nullability, sizes and indexes
+  in its own `meta:` and `index` options. It also covers sharded databases and
+  XA transactions. Its docs are in Japanese; the last release is 2.1.1, from
+  August 2024.
+
+## See also
+
+Other Ecto libraries from the same author:
+
+- [ecto_partition](https://github.com/eduardperreca/ecto_partition): create and drop time-range Postgres partitions from your app
+- [ecto_api_keys](https://github.com/eduardperreca/ecto_api_keys): prefixed, hashed API keys with scopes, rotation and a Plug
+- [nplusone](https://github.com/eduardperreca/nplusone): find N+1 queries per request, LiveView event, Oban job or test
+
 ## License
 
 MIT
