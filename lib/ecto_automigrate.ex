@@ -31,24 +31,42 @@ defmodule EctoAutomigrate do
   ]
 
   @doc """
-  Builds the snapshot of every table described by `schemas`. A `belongs_to`
-  to a schema in `left_out` (schemas the repo leaves out with `only:` or
-  `ignore:`) is a plain column, not a reference.
+  Builds the snapshot of every table described by `schemas`.
+
+  A reference to a table that isn't in the snapshot but belongs to a schema
+  in `left_out` (those the repo leaves out with `only:` or `ignore:`) is a
+  plain column.
   """
   def snapshot(schemas, left_out \\ []) do
-    # Abstract tables (`schema "abstract table: comments"`) only describe the tables that use them.
-    schemas
-    |> Enum.filter(fn schema ->
-      source = schema.__schema__(:source)
-      source && not String.starts_with?(source, "abstract table:")
-    end)
-    |> Enum.flat_map(&tables(&1, left_out))
-    |> Enum.reduce(%{}, fn {table, cols}, acc ->
-      Map.update(acc, table, cols, &merge(table, &1, cols))
-    end)
+    snap =
+      schemas
+      |> Enum.filter(&(&1.__schema__(:source) && not abstract?(&1)))
+      |> Enum.flat_map(&tables/1)
+      |> Enum.reduce(%{}, fn {table, cols}, acc ->
+        Map.update(acc, table, cols, &merge(table, &1, cols))
+      end)
+
+    # Left out, so maybe in another database.
+    outside =
+      for schema <- left_out,
+          schema.__schema__(:source),
+          key(schema) not in Map.keys(snap),
+          do: key(schema)
+
+    Map.new(snap, fn {t, cols} -> {t, Enum.map(cols, &unref(&1, outside))} end)
   end
 
-  defp tables(schema, left_out) do
+  defp unref(%{plain: plain} = col, outside) do
+    col = Map.delete(col, :plain)
+    if col.ref in outside, do: %{col | type: plain, ref: nil}, else: col
+  end
+
+  defp unref(col, _outside), do: col
+
+  # Abstract tables (`schema "abstract table: comments"`) only describe the tables that use them.
+  defp abstract?(schema), do: String.starts_with?(schema.__schema__(:source), "abstract table:")
+
+  defp tables(schema) do
     pk = schema.__schema__(:primary_key)
     autogen = schema.__schema__(:autogenerate_id)
     assocs = Enum.map(schema.__schema__(:associations), &schema.__schema__(:association, &1))
@@ -58,14 +76,14 @@ defmodule EctoAutomigrate do
       for field <- schema.__schema__(:fields) do
         type = schema.__schema__(:type, field)
 
-        {code, ref} =
+        col =
           case {belongs[field], autogen} do
-            {%{related: rel, related_key: key}, _} -> ref_code(rel, key, type, left_out)
-            {nil, {^field, _, :id}} -> {":bigserial", nil}
-            _ -> {inspect(migration_type(type)), nil}
+            {%{related: rel, related_key: key}, _} -> ref_code(rel, key, type)
+            {nil, {^field, _, :id}} -> %{type: ":bigserial", ref: nil}
+            _ -> %{type: inspect(migration_type(type)), ref: nil}
           end
 
-        %{name: schema.__schema__(:field_source, field), type: code, pk: field in pk, ref: ref}
+        Map.merge(col, %{name: schema.__schema__(:field_source, field), pk: field in pk})
       end
 
     # many_to_many with a plain table name has no schema of its own: describe the join table here.
@@ -73,16 +91,13 @@ defmodule EctoAutomigrate do
       for %Ecto.Association.ManyToMany{join_through: jt} = a <- assocs, is_binary(jt) do
         [{owner_col, owner_key}, {related_col, related_key}] = a.join_keys
 
-        {owner, owner_ref} =
-          ref_code(a.owner, owner_key, a.owner.__schema__(:type, owner_key), left_out)
-
-        {related, related_ref} =
-          ref_code(a.related, related_key, a.related.__schema__(:type, related_key), left_out)
+        owner = ref_code(a.owner, owner_key, a.owner.__schema__(:type, owner_key))
+        related = ref_code(a.related, related_key, a.related.__schema__(:type, related_key))
 
         {key(schema.__schema__(:prefix), jt),
          [
-           %{name: owner_col, type: owner, pk: false, ref: owner_ref},
-           %{name: related_col, type: related, pk: false, ref: related_ref}
+           Map.merge(owner, %{name: owner_col, pk: false}),
+           Map.merge(related, %{name: related_col, pk: false})
          ]}
       end
 
@@ -93,15 +108,10 @@ defmodule EctoAutomigrate do
   defp key(nil, source), do: source
   defp key(prefix, source), do: "#{prefix}.#{source}"
 
-  defp ref_code(related, key, key_type, left_out) do
-    type = migration_type(key_type)
-
-    # A schema left out with only: or ignore: may live in another database.
-    if related in left_out, do: {inspect(type), nil}, else: references(related, key, type)
-  end
-
+  # plain: the type as a plain column, see snapshot/2.
   # ponytail: a reference from a prefixed table to an unprefixed one gets the owner's prefix, as Ecto defaults to; add prefix: "public" by hand
-  defp references(related, key, type) do
+  defp ref_code(related, key, key_type) do
+    type = migration_type(key_type)
     column = related.__schema__(:field_source, key)
 
     opts =
@@ -109,7 +119,7 @@ defmodule EctoAutomigrate do
       |> Enum.filter(&elem(&1, 1))
       |> Enum.map(fn {k, v} -> ", #{k}: #{inspect(v)}" end)
 
-    {"references(#{source(key(related))}#{opts})", key(related)}
+    %{type: "references(#{source(key(related))}#{opts})", ref: key(related), plain: inspect(type)}
   end
 
   defp migration_type(type) do
