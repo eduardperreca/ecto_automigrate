@@ -32,6 +32,11 @@
   same migration (`belongs_to ..., references: :uuid`) is created after that
   column is added. Postgres still needs a unique index on the column, which
   you add by hand.
+- Repos with `migration_primary_key`, `migration_timestamps` or
+  `migration_foreign_key` in their config: the generated migration left the
+  primary key, timestamp and reference types to those settings, so the
+  database could differ from the schemas. It now spells them out. The e2e
+  `--safe` pass runs with such settings.
 
 ## 0.4.0
 

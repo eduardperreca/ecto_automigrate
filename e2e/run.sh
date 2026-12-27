@@ -1,6 +1,6 @@
 #!/bin/sh
 # Generates migrations for a sample app, runs them on Postgres, rolls them all back.
-# Then does it again with --safe, and checks both outputs with excellent_migrations.
+# Then does it again with --safe and other migration defaults, and checks both outputs with excellent_migrations.
 # Needs Postgres on localhost (user and password "postgres"; PGPORT to override the port).
 set -eu
 cd "$(dirname "$0")"
@@ -10,6 +10,7 @@ mix deps.get
 
 for safe in "" --safe; do
   echo "e2e: mix ecto.gen.auto_migration $safe"
+  if [ -n "$safe" ]; then export E2E_MIGRATION_DEFAULTS=1; fi # see config/config.exs
   rm -rf priv
   cp schemas_v1.ex lib/schemas.ex
   mix ecto.drop --quiet
