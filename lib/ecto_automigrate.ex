@@ -143,13 +143,19 @@ defmodule EctoAutomigrate do
           changes != [],
           do: {:alter, t, changes}
 
-    # A new table can reference a column added to an existing one: that alter goes with the creates.
+    # A new table can reference a column added to an existing one: that column is added in an
+    # alter of its own, ordered with the creates, and the rest of the alter follows them.
+    # ponytail: a column renamed to one a new table references isn't offered as a rename
     referenced = for {:create, _, cols} <- creates, c <- cols, c.ref, do: {c.ref, ref_column(c)}
 
-    {early, alters} =
-      Enum.split_with(alters, fn {:alter, t, changes} ->
-        Enum.any?(for {:add, c} <- changes, do: {t, c.name} in referenced)
-      end)
+    split =
+      for {:alter, t, changes} <- alters do
+        {t,
+         Enum.split_with(changes, &(elem(&1, 0) == :add and {t, elem(&1, 1).name} in referenced))}
+      end
+
+    early = for {t, {now, _}} <- split, now != [], do: {:alter, t, now}
+    alters = for {t, {_, later}} <- split, later != [], do: {:alter, t, later}
 
     by_refs(creates ++ early) ++ alters ++ Enum.reverse(by_refs(drops))
   end
@@ -251,17 +257,23 @@ defmodule EctoAutomigrate do
     retype = if from.type == to.type, do: [], else: [{:modify, to, %{from | name: to.name}}]
 
     Enum.map(ops, fn
-      {:alter, ^table, changes} ->
-        {renames, rest} =
-          changes
-          |> Kernel.--([{:remove, from}, {:add, to}])
-          |> Enum.split_with(&match?({:rename, _, _}, &1))
-
-        {:alter, table, renames ++ [{:rename, from, to} | retype ++ rest]}
+      {:alter, ^table, changes} = op ->
+        if {:remove, from} in changes and {:add, to} in changes,
+          do: rename_change(changes, table, from, to, retype),
+          else: op
 
       op ->
         op
     end)
+  end
+
+  defp rename_change(changes, table, from, to, retype) do
+    {renames, rest} =
+      changes
+      |> Kernel.--([{:remove, from}, {:add, to}])
+      |> Enum.split_with(&match?({:rename, _, _}, &1))
+
+    {:alter, table, renames ++ [{:rename, from, to} | retype ++ rest]}
   end
 
   defp by_refs(ops) do
