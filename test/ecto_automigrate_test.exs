@@ -65,6 +65,30 @@ defmodule EctoAutomigrateTest do
     end
   end
 
+  defmodule Reply do
+    use Ecto.Schema
+
+    schema "replies" do
+      belongs_to :comment, EctoAutomigrateTest.Comment
+    end
+  end
+
+  defmodule AdminUser do
+    use Ecto.Schema
+
+    schema "users" do
+      field :email, :string
+    end
+  end
+
+  defmodule AdminPost do
+    use Ecto.Schema
+
+    schema "posts" do
+      belongs_to :user, EctoAutomigrateTest.AdminUser
+    end
+  end
+
   import EctoAutomigrate
 
   test "snapshot maps schemas to tables" do
@@ -94,13 +118,23 @@ defmodule EctoAutomigrateTest do
            ]
   end
 
-  test "a belongs_to to a schema left out of the repo is a plain column" do
+  test "a belongs_to to a table only a left-out schema has is a plain column" do
+    user_id = &Enum.find(&1["posts"], fn c -> c.name == :user_id end)
     snap = snapshot([Post, Tag], [User])
     assert Map.keys(snap) == ["posts", "posts_tags", "tags"]
-    assert %{type: ":bigint", ref: nil} = Enum.find(snap["posts"], &(&1.name == :user_id))
+    assert %{type: ":bigint", ref: nil} = user_id.(snap)
+    refute Map.has_key?(user_id.(snap), :plain)
 
     # One that is just elsewhere, say in a library, keeps its reference.
-    assert %{ref: "users"} = Enum.find(snapshot([Post, Tag])["posts"], &(&1.name == :user_id))
+    assert %{ref: "users"} = user_id.(snapshot([Post, Tag]))
+  end
+
+  test "a left-out schema over a table the repo has keeps the reference" do
+    # AdminPost points at AdminUser, Post at User: both over the same tables.
+    snap = snapshot([Post, AdminPost, User, Tag], [AdminUser])
+
+    assert %{type: "references(:users)", ref: "users"} =
+             Enum.find(snap["posts"], &(&1.name == :user_id))
   end
 
   test "abstract tables are skipped" do
