@@ -237,6 +237,28 @@ defmodule EctoAutomigrateTest do
     refute create =~ "remove :ext_id"
   end
 
+  test "a referenced column renamed and retyped, or only retyped, is ready before the new table" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    ext_id = %{name: :ext_id, type: ":string", pk: false, ref: nil}
+    uuid = %{ext_id | name: :uuid, type: ":binary_id"}
+    to_uuid = "references(:users, column: :uuid, type: :binary_id)"
+    comments = [id, %{name: :user_uuid, type: to_uuid, pk: false, ref: "users"}]
+
+    ops = diff(%{"users" => [id, ext_id]}, %{"users" => [id, uuid], "comments" => comments})
+    src = render(Repo.Migrations.Rename, rename(ops, "users", ext_id, uuid))
+    [before, _] = String.split(src, "create table(:comments)")
+    assert before =~ "rename table(:users), :ext_id, to: :uuid"
+    assert before =~ "modify :uuid, :binary_id, from: :string"
+
+    old = %{"users" => [id, %{uuid | type: ":string"}]}
+
+    src =
+      render(Repo.Migrations.Retype, diff(old, %{"users" => [id, uuid], "comments" => comments}))
+
+    [before, _] = String.split(src, "create table(:comments)")
+    assert before =~ "modify :uuid, :binary_id, from: :string"
+  end
+
   test "alters, and uses up/down when a table is dropped" do
     old = %{
       "users" => [
