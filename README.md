@@ -107,18 +107,12 @@ migration only holds what changes after it.
 
 **Several repos, or schemas that aren't tables?** Every schema in your app
 (in every app, in an umbrella) belongs to every repo in `:ecto_repos` until
-you narrow it down. Modules
-match with everything nested under them:
+you narrow it down. Modules match with everything nested under them:
 
 ```elixir
 config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
 config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
 ```
-
-A `belongs_to` to a table no schema of the repo has, but a schema left out
-with `only:` or `ignore:` does, becomes a plain column without a foreign key,
-unless the snapshot already has that reference; so does one to an abstract
-table.
 
 ## How it works
 
