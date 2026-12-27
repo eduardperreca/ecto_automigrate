@@ -14,6 +14,11 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     def __adapter__, do: nil
   end
 
+  defmodule SoloRepo do
+    def config, do: [otp_app: :solo]
+    def __adapter__, do: nil
+  end
+
   setup do
     File.rm_rf!("tmp")
     Mix.shell(Mix.Shell.Process)
@@ -52,9 +57,49 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
 
   # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
   # priv path (apps/child/priv/...) is only checked by hand
-  test "in an umbrella, schemas come from every app" do
-    File.mkdir_p!("tmp/umbrella/apps/child/lib")
-    File.mkdir_p!("tmp/umbrella/apps/other/lib")
+  defp umbrella_app(app, schema, table) do
+    dir = "tmp/umbrella/apps/#{app}"
+    module = Macro.camelize("#{app}")
+    File.mkdir_p!("#{dir}/lib")
+
+    File.write!("#{dir}/mix.exs", """
+    defmodule #{module}.MixProject do
+      use Mix.Project
+      def project, do: [app: :#{app}, version: "0.1.0", lockfile: "../../mix.lock"]
+    end
+    """)
+
+    File.write!("#{dir}/lib/schema.ex", """
+    defmodule #{module}.#{schema} do
+      use Ecto.Schema
+      schema "#{table}", do: field(:name, :string)
+    end
+    """)
+  end
+
+  defp in_umbrella(dir \\ "tmp/umbrella", fun) do
+    # Compiling the umbrella prunes the code path to its deps, which are none: load what the
+    # task needs first, and put the path back after.
+    for app <- [:ecto, :ecto_automigrate, :mix],
+        do: app |> Application.spec(:modules) |> Code.ensure_all_loaded!()
+
+    paths = :code.get_path()
+
+    try do
+      Mix.Project.in_project(String.to_atom(Path.basename(dir)), dir, fn _ -> fun.() end)
+    after
+      :code.set_path(paths)
+    end
+  end
+
+  defp dry_run(repo) do
+    Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(repo), "--dry-run"])
+    assert_received {:mix_shell, :info, ["defmodule " <> _ = source]}
+    source
+  end
+
+  test "in an umbrella, a repo gets the schemas of the apps that use it" do
+    File.mkdir_p!("tmp/umbrella")
 
     File.write!("tmp/umbrella/mix.exs", """
     defmodule Umbrella.MixProject do
@@ -63,57 +108,28 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     end
     """)
 
-    File.write!("tmp/umbrella/apps/child/mix.exs", """
-    defmodule Child.MixProject do
-      use Mix.Project
-      def project, do: [app: :child, version: "0.1.0", lockfile: "../../mix.lock"]
-    end
-    """)
+    umbrella_app(:child, Note, "notes")
+    # other shares the child's repo, solo has a repo of its own.
+    umbrella_app(:other, Label, "labels")
+    umbrella_app(:solo, Item, "items")
+    Application.put_env(:other, :ecto_repos, [ChildRepo])
+    Application.put_env(:solo, :ecto_repos, [SoloRepo])
+    on_exit(fn -> for app <- [:other, :solo], do: Application.delete_env(app, :ecto_repos) end)
 
-    File.write!("tmp/umbrella/apps/child/lib/note.ex", """
-    defmodule Child.Note do
-      use Ecto.Schema
-      schema "notes", do: field(:body, :string)
-    end
-    """)
+    in_umbrella(fn ->
+      child = dry_run(ChildRepo)
+      assert child =~ "create table(:notes)"
+      assert child =~ "create table(:labels)"
+      refute child =~ "create table(:items)"
 
-    # Another app that uses the same repo.
-    File.write!("tmp/umbrella/apps/other/mix.exs", """
-    defmodule Other.MixProject do
-      use Mix.Project
-      def project, do: [app: :other, version: "0.1.0", lockfile: "../../mix.lock"]
-    end
-    """)
-
-    File.write!("tmp/umbrella/apps/other/lib/label.ex", """
-    defmodule Other.Label do
-      use Ecto.Schema
-      schema "labels", do: field(:name, :string)
-    end
-    """)
-
-    # Compiling the umbrella prunes the code path to its deps, which are none: load what the
-    # task needs first, and put the path back after.
-    for app <- [:ecto, :ecto_automigrate, :mix],
-        do: app |> Application.spec(:modules) |> Code.ensure_all_loaded!()
-
-    paths = :code.get_path()
-
-    Mix.Project.in_project(:umbrella, "tmp/umbrella", fn _ ->
-      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(ChildRepo), "--dry-run"])
+      solo = dry_run(SoloRepo)
+      assert solo =~ "create table(:items)"
+      refute solo =~ "create table(:notes)"
     end)
-
-    assert_received {:mix_shell, :info, ["defmodule " <> _ = source]}
-    assert source =~ "create table(:notes)"
-    assert source =~ "create table(:labels)"
 
     # Run in one app only, it would miss the tables of the others.
     assert_raise Mix.Error, ~r/umbrella root/, fn ->
-      Mix.Project.in_project(:child, "tmp/umbrella/apps/child", fn _ ->
-        Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(ChildRepo), "--dry-run"])
-      end)
+      in_umbrella("tmp/umbrella/apps/child", fn -> dry_run(ChildRepo) end)
     end
-
-    :code.set_path(paths)
   end
 end

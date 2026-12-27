@@ -33,8 +33,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
   ## Configuration
 
-  Every Ecto schema in your app (in every app, in an umbrella) belongs to
-  every repo, unless you narrow it down. Modules are matched with everything nested under them:
+  Every Ecto schema in your app belongs to every repo in its `:ecto_repos`,
+  unless you narrow it down. In an umbrella, a repo gets the schemas of
+  every app that lists it. Modules are matched with everything nested under them:
 
       config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
       config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
@@ -135,9 +136,14 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     end
   end
 
-  # Several apps of an umbrella can share a repo: read the schemas of all of them.
+  # The repo's app, the current one and, in an umbrella, the apps that list the repo in :ecto_repos.
   defp schemas(repo, app) do
-    apps = [app, Mix.Project.config()[:app] | Map.keys(Mix.Project.apps_paths() || %{})]
+    users =
+      for {other, _} <- Mix.Project.apps_paths() || %{},
+          repo in Application.get_env(other, :ecto_repos, []),
+          do: other
+
+    apps = [app, Mix.Project.config()[:app] | users]
 
     modules =
       for app <- Enum.uniq(apps), app != nil do
