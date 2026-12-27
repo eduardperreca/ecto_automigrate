@@ -89,6 +89,14 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
     ops = EctoAutomigrate.diff(old, new)
 
+    # Most likely the schemas weren't found, rather than all deleted.
+    if new == %{} and old != %{} do
+      Mix.raise("""
+      Found no schemas for #{inspect(repo)}, but #{snapshot_path} has tables.
+      To drop every table, delete the snapshot and write that migration by hand.
+      """)
+    end
+
     cond do
       opts[:baseline] ->
         save(snapshot_path, new)
@@ -147,8 +155,18 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
     modules =
       for app <- Enum.uniq(apps), app != nil do
-        Application.load(app)
-        Application.spec(app, :modules) || []
+        case Application.load(app) do
+          :ok ->
+            :ok
+
+          {:error, {:already_loaded, _}} ->
+            :ok
+
+          error ->
+            Mix.raise("Could not load #{inspect(app)} to read its schemas: #{inspect(error)}")
+        end
+
+        Application.spec(app, :modules)
       end
       |> List.flatten()
 
