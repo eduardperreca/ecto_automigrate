@@ -504,7 +504,7 @@ defmodule EctoAutomigrateTest do
     assert diff(snap, snap) == []
   end
 
-  test "a new table referencing a quoted column name comes after the alter that adds it" do
+  test "a new table referencing a quoted or non-ASCII column name comes after the alter that adds it" do
     id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
     ext = %{name: :"ext-id", type: ":string", pk: false, ref: nil}
 
@@ -518,6 +518,11 @@ defmodule EctoAutomigrateTest do
     old = %{"users" => [id]}
     new = %{"users" => [id, ext], "a" => [id, ref]}
 
+    assert [{:alter, "users", _}, {:create, "a", _}] = order(diff(old, new))
+
+    cafe = %{ext | name: :café}
+    ref = %{ref | type: "references(:users, column: :café, type: :string)"}
+    new = %{"users" => [id, cafe], "a" => [id, ref]}
     assert [{:alter, "users", _}, {:create, "a", _}] = order(diff(old, new))
   end
 end

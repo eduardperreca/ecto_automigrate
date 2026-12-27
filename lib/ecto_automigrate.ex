@@ -175,9 +175,12 @@ defmodule EctoAutomigrate do
   defp changed(_), do: nil
 
   defp ref_column(%{type: type}) do
-    case Regex.run(~r/column: (:"(?:[^"\\]|\\.)*"|:\w+[?!]?)/, type) do
-      [_, atom] -> atom |> Code.string_to_quoted!()
-      nil -> :id
+    case Code.string_to_quoted(type) do
+      {:ok, {:references, _, [_table, opts]}} when is_list(opts) ->
+        Keyword.get(opts, :column, :id)
+
+      _ ->
+        :id
     end
   end
 
