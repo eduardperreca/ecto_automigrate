@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Renames are offered when other things changed too: a column renamed and
+  retyped at once (renamed, then modified; no is the default answer), and a
+  table renamed and altered at once (when more than half of its columns,
+  ids and timestamps aside, still match). Same-type column renames are asked
+  first.
 ## 0.4.0
 
 - Renaming a foreign key column or its table renames the index and the

@@ -34,13 +34,18 @@ The generated file is an ordinary migration: read it, add the unique
 indexes, `null: false` and defaults your schemas can't express, then run
 `mix ecto.migrate` as usual.
 
-When a table or column disappears and an identical one shows up under
+When a table or column disappears and a similar one shows up under
 another name, the task asks before it throws the data away:
 
 ```console
 Did you rename table tags to labels? [Yn]
 Did you rename posts.body to posts.content? [Yn]
+Did you rename reviews.stars to reviews.rating and change its type from :integer to :float? [yN]
 ```
+
+A table counts as similar when more than half of its columns match, ids and
+timestamps aside, so it can be renamed and altered in one go. A column can be
+renamed and retyped at once: it is renamed, then modified under its new name.
 
 ## Install
 
@@ -108,9 +113,10 @@ all back and runs them again ([e2e/run.sh](e2e/run.sh)).
 
 ## Limitations
 
-- **Renames are only spotted when nothing else changed.** A column renamed
-  and retyped at once, or a table renamed and altered at once, shows up as a
-  drop plus a create. Split the change in two migrations, or fix it by hand.
+- **Rename guesses are guesses.** A column is offered as renamed only if it
+  keeps its primary key flag and the table it references, and a table only
+  if it keeps more than half of its columns. Anything else shows up as a drop
+  plus a create: split the change in two migrations, or fix it by hand.
 - **Renames expect Ecto's default constraint names.** Renaming a table or a
   foreign key column also renames its constraint, `table_column_fkey`, with
   Postgres' `RENAME CONSTRAINT`. If yours has another name, or the table was
