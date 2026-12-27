@@ -90,16 +90,17 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     migrations = Path.join(priv, "migrations")
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
     new = EctoAutomigrate.snapshot(schemas(repo, app))
-    old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
-    ops = EctoAutomigrate.diff(old, new)
 
-    # Most likely the schemas weren't found, rather than all deleted.
-    if new == %{} and old != %{} do
+    # Most likely the schemas weren't found, rather than all deleted. Checked on --baseline too.
+    if new == %{} and File.exists?(snapshot_path) and load(snapshot_path, migrations) != %{} do
       Mix.raise("""
       Found no schemas for #{inspect(repo)}, but #{snapshot_path} has tables.
       To drop every table, delete the snapshot and write that migration by hand.
       """)
     end
+
+    old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
+    ops = EctoAutomigrate.diff(old, new)
 
     cond do
       opts[:baseline] ->

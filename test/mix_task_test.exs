@@ -88,8 +88,10 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     File.mkdir_p!(@priv)
     File.write!("#{@priv}/schema_snapshot.exs", "%{version: 1, tables: [{\"gone\", []}]}")
 
-    assert_raise Mix.Error, ~r/Found no schemas/, fn ->
-      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoSchemasRepo)])
+    for args <- [[], ["--baseline"]] do
+      assert_raise Mix.Error, ~r/Found no schemas/, fn ->
+        Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoSchemasRepo) | args])
+      end
     end
 
     assert File.ls!(@priv) == ["schema_snapshot.exs"]
