@@ -175,8 +175,8 @@ defmodule EctoAutomigrate do
   defp changed(_), do: nil
 
   defp ref_column(%{type: type}) do
-    case Regex.run(~r/column: :(\w+)/, type) do
-      [_, column] -> String.to_atom(column)
+    case Regex.run(~r/column: (:"(?:[^"\\]|\\.)*"|:\w+[?!]?)/, type) do
+      [_, atom] -> atom |> Code.string_to_quoted!()
       nil -> :id
     end
   end
