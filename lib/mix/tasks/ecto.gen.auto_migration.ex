@@ -53,6 +53,16 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   @impl true
   def run(args) do
     {opts, names} = OptionParser.parse!(args, strict: @switches, aliases: [r: :repo])
+
+    # An umbrella app keeps its lockfile at the root (../../mix.lock). Run there, only some apps'
+    # schemas would be read, and the tables of the others dropped.
+    # ponytail: a standalone project with its lockfile elsewhere is taken for one too
+    if Path.dirname(Path.expand(Mix.Project.config()[:lockfile])) != File.cwd!() do
+      Mix.raise(
+        "Run mix ecto.gen.auto_migration from the umbrella root, not from one of its apps."
+      )
+    end
+
     Mix.Task.run("compile")
 
     for repo <- Mix.Ecto.parse_repo(args) do

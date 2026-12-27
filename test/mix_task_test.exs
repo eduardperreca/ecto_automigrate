@@ -66,7 +66,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     File.write!("tmp/umbrella/apps/child/mix.exs", """
     defmodule Child.MixProject do
       use Mix.Project
-      def project, do: [app: :child, version: "0.1.0"]
+      def project, do: [app: :child, version: "0.1.0", lockfile: "../../mix.lock"]
     end
     """)
 
@@ -81,7 +81,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     File.write!("tmp/umbrella/apps/other/mix.exs", """
     defmodule Other.MixProject do
       use Mix.Project
-      def project, do: [app: :other, version: "0.1.0"]
+      def project, do: [app: :other, version: "0.1.0", lockfile: "../../mix.lock"]
     end
     """)
 
@@ -103,10 +103,17 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
       Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(ChildRepo), "--dry-run"])
     end)
 
-    :code.set_path(paths)
-
     assert_received {:mix_shell, :info, ["defmodule " <> _ = source]}
     assert source =~ "create table(:notes)"
     assert source =~ "create table(:labels)"
+
+    # Run in one app only, it would miss the tables of the others.
+    assert_raise Mix.Error, ~r/umbrella root/, fn ->
+      Mix.Project.in_project(:child, "tmp/umbrella/apps/child", fn _ ->
+        Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(ChildRepo), "--dry-run"])
+      end)
+    end
+
+    :code.set_path(paths)
   end
 end
