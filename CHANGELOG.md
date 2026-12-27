@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `EctoAutomigrate.diff/2` no longer orders its operations; the new
+  `EctoAutomigrate.order/1` does, and `render/3` calls it. Only code that
+  calls `diff/2` directly and runs the result without `render/3` is affected.
 - Renames are offered when other things changed too: a column renamed and
   retyped at once (renamed, then modified; no is the default answer), and a
   table renamed and altered at once (when more than half of its columns,
