@@ -103,11 +103,10 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         if opts[:dry_run] do
           Enum.each(sources, fn {_, source} -> Mix.shell().info(source) end)
         else
-          now = DateTime.utc_now()
+          first = first_version(migrations)
 
-          # ponytail: --safe stamps its files one second apart; generating again within those seconds can repeat a version
           for {{suffix, source}, i} <- Enum.with_index(sources) do
-            stamp = Calendar.strftime(DateTime.add(now, i), "%Y%m%d%H%M%S")
+            stamp = Calendar.strftime(NaiveDateTime.add(first, i), "%Y%m%d%H%M%S")
 
             Mix.Generator.create_file(
               Path.join(migrations, "#{stamp}_#{name}#{suffix}.exs"),
@@ -220,6 +219,29 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       end
 
     String.replace(base, ".", "_") <> if(rest == [], do: "", else: "_and_more")
+  end
+
+  # Now, or one second after the newest migration if that is later: --safe
+  # writes its files a second apart, and a run right after another one must
+  # not reuse a version, or Ecto would take that migration as already run.
+  defp first_version(dir) do
+    now = NaiveDateTime.utc_now() |> NaiveDateTime.truncate(:second)
+
+    latest =
+      dir
+      |> Path.join("*.exs")
+      |> Path.wildcard()
+      |> Enum.flat_map(fn file ->
+        case Regex.run(~r/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/, Path.basename(file),
+               capture: :all_but_first
+             ) do
+          [y, mo, d, h, mi, s] -> [NaiveDateTime.from_iso8601!("#{y}-#{mo}-#{d}T#{h}:#{mi}:#{s}")]
+          nil -> []
+        end
+      end)
+      |> Enum.max(NaiveDateTime, fn -> now end)
+
+    if NaiveDateTime.before?(latest, now), do: now, else: NaiveDateTime.add(latest, 1)
   end
 
   # Also checks the names --safe adds (see EctoAutomigrate.render_safe/2), so
