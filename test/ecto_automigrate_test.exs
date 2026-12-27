@@ -503,4 +503,21 @@ defmodule EctoAutomigrateTest do
     snap = snapshot([User, Post, Tag])
     assert diff(snap, snap) == []
   end
+
+  test "a new table referencing a quoted column name comes after the alter that adds it" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    ext = %{name: :"ext-id", type: ":string", pk: false, ref: nil}
+
+    ref = %{
+      name: :user_ext,
+      type: ~s|references(:users, column: :"ext-id", type: :string)|,
+      pk: false,
+      ref: "users"
+    }
+
+    old = %{"users" => [id]}
+    new = %{"users" => [id, ext], "a" => [id, ref]}
+
+    assert [{:alter, "users", _}, {:create, "a", _}] = order(diff(old, new))
+  end
 end
