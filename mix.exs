@@ -1,7 +1,7 @@
 defmodule EctoAutomigrate.MixProject do
   use Mix.Project
 
-  @version "0.5.0"
+  @version "0.5.1"
   @source_url "https://github.com/eduardperreca/ecto_automigrate"
 
   def project do
@@ -13,8 +13,22 @@ defmodule EctoAutomigrate.MixProject do
       description: "Generate Ecto migrations from changes to your Ecto schemas.",
       package: [licenses: ["MIT"], links: %{"GitHub" => @source_url}],
       docs: [
-        main: "readme",
-        extras: ["README.md", "CHANGELOG.md"],
+        main: "EctoAutomigrate",
+        extras: [
+          "README.md",
+          "guides/getting_started.md",
+          "guides/existing_projects.md",
+          "guides/renames_and_edits.md",
+          "guides/safe_migrations.md",
+          "guides/ci.md",
+          "CHANGELOG.md"
+        ],
+        groups_for_extras: [Guides: ~r"guides/"],
+        groups_for_docs: [
+          Snapshots: &(&1[:group] == :snapshots),
+          Renames: &(&1[:group] == :renames),
+          Rendering: &(&1[:group] == :rendering)
+        ],
         source_url: @source_url,
         source_ref: "v#{@version}"
       ]

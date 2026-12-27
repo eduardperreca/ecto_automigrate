@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Guides for the common tasks, and a main page with the public API. `EctoAutomigrate`
+  has types and specs.
+
 ## 0.5.0
 
 - `EctoAutomigrate.diff/2` no longer orders its operations; the new
