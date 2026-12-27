@@ -23,6 +23,9 @@
   `mix ecto.gen.migration` does.
 - Abstract tables (`schema "abstract table: comments"`) are skipped instead
   of becoming a table.
+- A `belongs_to` to a schema left out of the repo with `only:` or `ignore:`
+  is a plain column instead of a reference to a table the database doesn't
+  have.
 
 ## 0.4.0
 
