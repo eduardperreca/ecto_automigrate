@@ -151,6 +151,32 @@ defmodule EctoAutomigrateTest do
              diff(old, new)
   end
 
+  test "spells out what the repo's migration defaults would change" do
+    config = [
+      migration_primary_key: [type: :binary_id],
+      migration_foreign_key: [column: :uuid],
+      migration_timestamps: [type: :utc_datetime_usec, inserted_at: false]
+    ]
+
+    snap = snapshot([Post, User, Tag])
+    src = render(Repo.Migrations.Init, diff(%{}, snap), config)
+
+    assert src =~
+             "create table(:users, primary_key: false) do\n      add :id, :bigserial, primary_key: true"
+
+    assert src =~ "timestamps(type: :utc_datetime, inserted_at: :inserted_at)"
+    assert src =~ "add :user_id, references(:users, column: :id, type: :bigint)"
+    assert src =~ "add :tag_id, references(:tags, type: :binary_id, column: :id)"
+
+    [{"", safe} | _] = render_safe(Repo.Migrations.Init, diff(%{}, snap), config)
+    assert safe =~ "references(:users, validate: false, column: :id, type: :bigint)"
+
+    # Without them, Ecto's defaults are left out.
+    src = render(Repo.Migrations.Init, diff(%{}, snap))
+    assert src =~ "create table(:users) do"
+    assert src =~ "add :user_id, references(:users)"
+  end
+
   test "alters, and uses up/down when a table is dropped" do
     old = %{
       "users" => [

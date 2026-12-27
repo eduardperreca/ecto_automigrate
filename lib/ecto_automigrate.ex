@@ -305,18 +305,45 @@ defmodule EctoAutomigrate do
   @doc """
   Renders `ops` as the source of migration `module`. Uses `change/0`, or
   `up/0` and `down/0` when a table is dropped, since Ecto cannot reverse that.
-  """
-  def render(module, ops), do: render(module, ops, false)
 
-  defp render(module, ops, safe) do
+  `config` is the repo's config. When it sets `:migration_primary_key`,
+  `:migration_timestamps` or `:migration_foreign_key`, the migration spells
+  out the primary keys, timestamps and references it would otherwise leave
+  to Ecto's defaults, which those settings change.
+  """
+  def render(module, ops, config \\ []),
+    do: render_ops(module, ops, %{safe: false, config: config})
+
+  defp render_ops(module, ops, opts) do
     body =
       if Enum.any?(ops, &match?({:drop, _, _}, &1)) do
-        "def up do\n#{statements(ops, safe)}\nend\n\ndef down do\n#{statements(invert(ops), safe)}\nend"
+        "def up do\n#{statements(ops, opts)}\nend\n\ndef down do\n#{statements(invert(ops), opts)}\nend"
       else
-        "def change do\n#{statements(ops, safe)}\nend"
+        "def change do\n#{statements(ops, opts)}\nend"
       end
 
-    migration(module, body)
+    migration(module, explicit_references(body, opts.config))
+  end
+
+  # references/2 takes the column and type it isn't given from the repo config.
+  defp explicit_references(body, config) do
+    set? = fn key, opt -> Keyword.has_key?(List.wrap(config[key]), opt) end
+    type? = set?.(:migration_foreign_key, :type) or set?.(:migration_primary_key, :type)
+
+    defaults =
+      Enum.filter(
+        [column: set?.(:migration_foreign_key, :column) && :id, type: type? && :bigint],
+        &elem(&1, 1)
+      )
+
+    Regex.replace(~r/references\(([^)]*)\)/, body, fn _, args ->
+      missing =
+        for {opt, value} <- defaults,
+            not String.contains?(args, "#{opt}: "),
+            do: ", #{opt}: #{inspect(value)}"
+
+      "references(#{args}#{missing})"
+    end)
   end
 
   @doc """
@@ -329,9 +356,9 @@ defmodule EctoAutomigrate do
     * `"_validate_foreign_keys"` - validates the new foreign keys
 
   Parts with nothing to do are left out. Each module is `module` followed by
-  the camelized suffix.
+  the camelized suffix. `config` is the repo's config, as in `render/3`.
   """
-  def render_safe(module, ops) do
+  def render_safe(module, ops, config \\ []) do
     # Indexes are dropped before the changes run, so under the table's old name.
     renamed = Map.new(for {:rename_table, from, to, _} <- ops, do: {to, from})
 
@@ -369,7 +396,7 @@ defmodule EctoAutomigrate do
     |> Enum.reject(&(elem(&1, 2) == []))
     |> Enum.map(fn
       {"", _, ops} ->
-        {"", render(module, Enum.map(ops, &not_valid/1), true)}
+        {"", render_ops(module, Enum.map(ops, &not_valid/1), %{safe: true, config: config})}
 
       {suffix, attrs, lines} ->
         body = "#{attrs}def change do\n#{Enum.join(lines, "\n")}\nend"
@@ -417,38 +444,39 @@ defmodule EctoAutomigrate do
   defp invert_change({:modify, col, prev}), do: {:modify, prev, col}
   defp invert_change({:rename, from, to}), do: {:rename, to, from}
 
-  # safe: indexes go to migrations of their own, see render_safe/2.
-  defp statements(ops, safe), do: Enum.map_join(ops, "\n\n", &statement(&1, safe))
+  # opts.safe: indexes go to migrations of their own, see render_safe/2.
+  defp statements(ops, opts), do: Enum.map_join(ops, "\n\n", &statement(&1, opts))
 
-  defp statement({:create, t, cols}, safe) do
-    {opts, cols} =
-      if Enum.filter(cols, & &1.pk) == [@default_pk],
-        do: {"", cols -- [@default_pk]},
-        else: {", primary_key: false", cols}
+  defp statement({:create, t, cols}, opts) do
+    {table_opts, cols} =
+      if Enum.filter(cols, & &1.pk) == [@default_pk] and
+           not Keyword.has_key?(opts.config, :migration_primary_key),
+         do: {"", cols -- [@default_pk]},
+         else: {", primary_key: false", cols}
 
-    {stamps, rest} = timestamps(cols)
+    {stamps, rest} = timestamps(cols, opts.config[:migration_timestamps])
     lines = Enum.map(rest, &"add #{inspect(&1.name)}, #{&1.type}#{pk(&1)}") ++ stamps
 
     Enum.join(
       [
-        "create #{table(t, opts)} do\n#{Enum.join(lines, "\n")}\nend\n"
-        | indexes(t, cols, "create", safe)
+        "create #{table(t, table_opts)} do\n#{Enum.join(lines, "\n")}\nend\n"
+        | indexes(t, cols, "create", opts)
       ],
       "\n"
     )
   end
 
-  defp statement({:drop, t, _cols}, _safe), do: "drop #{table(t)}"
+  defp statement({:drop, t, _cols}, _opts), do: "drop #{table(t)}"
 
-  defp statement({:rename_table, from, to, cols}, safe) do
+  defp statement({:rename_table, from, to, cols}, opts) do
     follow =
-      for %{ref: ref, name: name} <- cols, ref, do: rename_fk(to, name, {from, name}, safe)
+      for %{ref: ref, name: name} <- cols, ref, do: rename_fk(to, name, {from, name}, opts)
 
     Enum.join(["rename #{table(from)}, to: #{table(to)}" | follow], "\n\n")
   end
 
   # Renames are statements of their own: render runs of them between alter blocks, in order.
-  defp statement({:alter, t, changes}, safe) do
+  defp statement({:alter, t, changes}, opts) do
     changes
     |> Enum.chunk_by(&match?({:rename, _, _}, &1))
     |> Enum.map_join("\n\n", fn
@@ -461,14 +489,14 @@ defmodule EctoAutomigrate do
         follow =
           for {:rename, from, %{ref: ref} = to} <- renames,
               ref,
-              do: rename_fk(t, to.name, {t, from.name}, safe)
+              do: rename_fk(t, to.name, {t, from.name}, opts)
 
         Enum.join([lines | follow], "\n\n")
 
       changes ->
         # drop_if_exists: the table may predate the indexes, or come from --baseline.
-        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists", safe)
-        creates = indexes(t, for({:add, c} <- changes, do: c), "create", safe)
+        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists", opts)
+        creates = indexes(t, for({:add, c} <- changes, do: c), "create", opts)
         alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
         Enum.join(drops ++ [alter | creates], "\n\n")
     end)
@@ -476,12 +504,12 @@ defmodule EctoAutomigrate do
 
   # Postgres keeps the names of indexes and constraints when a table or column is renamed. Ecto derives
   # them from the current names, so a later migration would miss the old ones or collide with them.
-  defp rename_fk(t, column, {old_t, old_column}, safe) do
+  defp rename_fk(t, column, {old_t, old_column}, opts) do
     old = "#{bare(old_t)}_#{old_column}"
     new = "#{bare(t)}_#{column}"
 
     index =
-      if safe do
+      if opts.safe do
         # ponytail: renames the index only if it exists; a table from before 0.2 or --baseline stays without one
         "execute #{rename_index(t, "#{old}_index", "#{new}_index")}, #{rename_index(t, "#{new}_index", "#{old}_index")}"
       else
@@ -507,9 +535,9 @@ defmodule EctoAutomigrate do
   defp quoted(t, name), do: Enum.map_join(prefix(t) ++ [name], ".", &~s("#{&1}"))
 
   # ponytail: only foreign keys get an index; a column changed to or from a reference keeps what it had
-  defp indexes(_t, _cols, _verb, true), do: []
+  defp indexes(_t, _cols, _verb, %{safe: true}), do: []
 
-  defp indexes(t, cols, verb, false),
+  defp indexes(t, cols, verb, _opts),
     do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} #{index(t, c.name)}")
 
   defp change({:add, c}), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"
@@ -520,11 +548,19 @@ defmodule EctoAutomigrate do
 
   defp change({:modify, c, prev}), do: "modify #{inspect(c.name)}, #{c.type}, from: #{prev.type}"
 
-  defp timestamps(cols) do
+  # config: the repo's :migration_timestamps, which timestamps/1 merges its options into.
+  defp timestamps(cols, config) do
     with %{type: type, pk: false} = ins <- Enum.find(cols, &(&1.name == :inserted_at)),
          %{type: ^type, pk: false} = upd <- Enum.find(cols, &(&1.name == :updated_at)) do
-      opts = if type == ":naive_datetime", do: "", else: "type: #{type}"
-      {["timestamps(#{opts})"], cols -- [ins, upd]}
+      names =
+        for name <- [:inserted_at, :updated_at],
+            Keyword.has_key?(config || [], name),
+            do: "#{name}: #{inspect(name)}"
+
+      opts =
+        if type == ":naive_datetime" and config == nil, do: names, else: ["type: #{type}" | names]
+
+      {["timestamps(#{Enum.join(opts, ", ")})"], cols -- [ins, upd]}
     else
       _ -> {[], cols}
     end

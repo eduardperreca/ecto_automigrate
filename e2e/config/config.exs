@@ -11,6 +11,14 @@ config :sample, Sample.Repo,
 
 config :ecto_automigrate, Sample.Repo, ignore: [Sample.ReportView]
 
+# run.sh sets this on the --safe pass: the migrations must not lean on Ecto's defaults.
+if System.get_env("E2E_MIGRATION_DEFAULTS") do
+  config :sample, Sample.Repo,
+    migration_primary_key: [type: :binary_id],
+    migration_foreign_key: [column: :uuid],
+    migration_timestamps: [type: :utc_datetime_usec, inserted_at: :created_at]
+end
+
 # Operations only a person can make safe, with a deploy order or a backfill. What is
 # left is what --safe has to handle: run.sh fails if its output has any of it.
 config :excellent_migrations,

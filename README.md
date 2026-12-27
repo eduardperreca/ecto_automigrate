@@ -139,6 +139,9 @@ it, then run `--check` to confirm that the snapshot matches the schemas.
 - `Ecto.Enum`, custom `Ecto.Type`s, arrays and maps (stored as their underlying type)
 - Embedded schemas become a `:map` column; virtual fields are skipped
 - Several schemas over the same table are merged
+- Repos that set `migration_primary_key`, `migration_timestamps` or
+  `migration_foreign_key`: the migration then spells out the primary key,
+  timestamps and references, so the database still matches the schemas
 
 Migrations use `change/0`, or `up/0` and `down/0` when a table is dropped,
 so every generated migration can be rolled back. CI checks exactly that on

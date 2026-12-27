@@ -103,8 +103,8 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
         sources =
           if opts[:safe],
-            do: EctoAutomigrate.render_safe(module, ops),
-            else: [{"", EctoAutomigrate.render(module, ops)}]
+            do: EctoAutomigrate.render_safe(module, ops, config),
+            else: [{"", EctoAutomigrate.render(module, ops, config)}]
 
         if opts[:dry_run] do
           Enum.each(sources, fn {_, source} -> Mix.shell().info(source) end)
