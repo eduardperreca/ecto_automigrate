@@ -148,7 +148,7 @@ defmodule EctoAutomigrate do
   @doc """
   Orders `ops` so that they can run: table renames first, a table is created
   before the tables that reference it and dropped after them, and a column
-  is added (or renamed to its name) before a new table references it, in an
+  is added, renamed or retyped before a new table references it, in an
   alter of its own before the rest of its table's changes.
   """
   def order(ops) do
@@ -159,7 +159,7 @@ defmodule EctoAutomigrate do
 
     split =
       for {:alter, t, changes} <- ops do
-        {t, Enum.split_with(changes, &({t, added(&1)} in referenced))}
+        {t, Enum.split_with(changes, &({t, changed(&1)} in referenced))}
       end
 
     early = for {t, {now, _}} <- split, now != [], do: {:alter, t, now}
@@ -168,9 +168,11 @@ defmodule EctoAutomigrate do
     renames ++ by_refs(creates ++ early) ++ alters ++ Enum.reverse(by_refs(drops))
   end
 
-  defp added({:add, c}), do: c.name
-  defp added({:rename, _, c}), do: c.name
-  defp added(_), do: nil
+  # The column a change leaves in place: every change to a referenced column is hoisted.
+  defp changed({:add, c}), do: c.name
+  defp changed({:rename, _, c}), do: c.name
+  defp changed({:modify, c, _}), do: c.name
+  defp changed(_), do: nil
 
   defp ref_column(%{type: type}) do
     case Regex.run(~r/column: :(\w+)/, type) do
