@@ -114,6 +114,8 @@ config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
 config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
 ```
 
+In an umbrella, run the task from the umbrella root, not from one of its apps.
+
 ## How it works
 
 Next to your migrations sits `priv/repo/schema_snapshot.exs`: the tables your
