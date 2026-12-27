@@ -165,6 +165,9 @@ removals, renames, type changes and raw SQL turned off
   migrate time. Replace the `modify` with an `execute` that adds a `USING`
   clause.
 - Postgres schemas used as prefixes must exist: create them with `execute`.
+- **A `belongs_to` to a schema whose table is in another database** still
+  becomes `references(...)`. Change that line of the generated migration to
+  a plain column: the snapshot keeps the reference, so it isn't generated again.
 - **`--safe` renames a foreign key index only if it exists.** A table created
   before 0.2 or recorded with `--baseline` may have none, and still won't
   after the rename. Without `--safe`, the index is created.
