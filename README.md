@@ -106,7 +106,8 @@ It records the current schemas without generating anything, so the next
 migration only holds what changes after it.
 
 **Several repos, or schemas that aren't tables?** Every schema in your app
-belongs to every repo in `:ecto_repos` until you narrow it down. Modules
+(in every app, in an umbrella) belongs to every repo in `:ecto_repos` until
+you narrow it down. Modules
 match with everything nested under them:
 
 ```elixir
