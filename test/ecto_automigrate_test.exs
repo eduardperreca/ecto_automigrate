@@ -112,7 +112,7 @@ defmodule EctoAutomigrateTest do
   end
 
   test "creates referenced tables first and renders idiomatic create" do
-    ops = diff(%{}, snapshot([Post, User, Tag]))
+    ops = order(diff(%{}, snapshot([Post, User, Tag])))
     assert Enum.map(ops, &elem(&1, 1)) == ["tags", "users", "posts", "posts_tags"]
 
     src = render(Repo.Migrations.Init, ops)
@@ -155,7 +155,7 @@ defmodule EctoAutomigrateTest do
              {:create, "comments", _},
              {:alter, "posts", _}
            ] =
-             diff(old, new)
+             order(diff(old, new))
   end
 
   test "spells out what the repo's migration defaults would change" do
@@ -208,7 +208,7 @@ defmodule EctoAutomigrateTest do
              {:create, "comments", _},
              {:create, "posts", _},
              {:alter, "users", [{:add, %{name: :posts_id}}]}
-           ] = diff(old, new)
+           ] = order(diff(old, new))
 
     # A true cycle: users.comments_id needs comments, comments needs users.uuid.
     new = %{"users" => [id, uuid, ref.("comments")], "comments" => [id, user_uuid]}
@@ -217,26 +217,24 @@ defmodule EctoAutomigrateTest do
              {:alter, "users", [{:add, ^uuid}]},
              {:create, "comments", _},
              {:alter, "users", [{:add, %{name: :comments_id}}]}
-           ] = diff(old, new)
+           ] = order(diff(old, new))
   end
 
-  test "a rename touches only the alter that holds the column" do
+  test "a column renamed to one a new table references is still a rename" do
     id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
-    body = %{name: :body, type: ":string", pk: false, ref: nil}
-    content = %{body | name: :content}
-    uuid = %{name: :uuid, type: ":binary_id", pk: false, ref: nil}
+    ext_id = %{name: :ext_id, type: ":binary_id", pk: false, ref: nil}
+    uuid = %{ext_id | name: :uuid}
     to_uuid = "references(:users, column: :uuid, type: :binary_id)"
     user_uuid = %{name: :user_uuid, type: to_uuid, pk: false, ref: "users"}
 
     ops =
-      diff(%{"users" => [id, body]}, %{
-        "users" => [id, uuid, content],
-        "comments" => [id, user_uuid]
-      })
+      diff(%{"users" => [id, ext_id]}, %{"users" => [id, uuid], "comments" => [id, user_uuid]})
 
-    [{"users", ^body, ^content} | _] = rename_candidates(ops)
-    renamed = rename(ops, "users", body, content)
-    assert length(for {:alter, _, changes} <- renamed, {:rename, _, _} <- changes, do: 1) == 1
+    assert [{"users", ^ext_id, ^uuid}] = rename_candidates(ops)
+    src = render(Repo.Migrations.Rename, rename(ops, "users", ext_id, uuid))
+    [rename, create] = String.split(src, "create table(:comments)")
+    assert rename =~ "rename table(:users), :ext_id, to: :uuid"
+    refute create =~ "remove :ext_id"
   end
 
   test "alters, and uses up/down when a table is dropped" do
