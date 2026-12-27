@@ -24,6 +24,10 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     * `--check` - write nothing and exit with an error if the schemas changed
       since the last migration. Meant for CI.
     * `--dry-run` - print the migration instead of writing it.
+    * `--safe` - split the migration so that it can run on a database in
+      use: foreign key indexes are created and dropped concurrently in
+      migrations of their own, and new foreign keys are added `NOT VALID`,
+      then validated in a last migration. Up to four files, one second apart.
     * `-r`, `--repo` - the repo to generate for, can be repeated. Defaults to
       every repo in `:ecto_repos`.
 
@@ -38,7 +42,13 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
   use Mix.Task
 
-  @switches [baseline: :boolean, check: :boolean, dry_run: :boolean, repo: [:string, :keep]]
+  @switches [
+    baseline: :boolean,
+    check: :boolean,
+    dry_run: :boolean,
+    safe: :boolean,
+    repo: [:string, :keep]
+  ]
 
   @impl true
   def run(args) do
@@ -83,14 +93,28 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         ops = ask_renames(table_renames ++ EctoAutomigrate.diff(old, new), [])
         name = unique(migrations, Macro.underscore(List.first(names) || default_name(ops)))
 
-        source =
-          EctoAutomigrate.render(Module.concat([repo, Migrations, Macro.camelize(name)]), ops)
+        module = Module.concat([repo, Migrations, Macro.camelize(name)])
+
+        sources =
+          if opts[:safe],
+            do: EctoAutomigrate.render_safe(module, ops),
+            else: [{"", EctoAutomigrate.render(module, ops)}]
 
         if opts[:dry_run] do
-          Mix.shell().info(source)
+          Enum.each(sources, fn {_, source} -> Mix.shell().info(source) end)
         else
-          stamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
-          Mix.Generator.create_file(Path.join(migrations, "#{stamp}_#{name}.exs"), source)
+          now = DateTime.utc_now()
+
+          # ponytail: --safe stamps its files one second apart; generating again within those seconds can repeat a version
+          for {{suffix, source}, i} <- Enum.with_index(sources) do
+            stamp = Calendar.strftime(DateTime.add(now, i), "%Y%m%d%H%M%S")
+
+            Mix.Generator.create_file(
+              Path.join(migrations, "#{stamp}_#{name}#{suffix}.exs"),
+              source
+            )
+          end
+
           save(snapshot_path, new)
         end
     end
