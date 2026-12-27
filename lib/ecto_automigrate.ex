@@ -1,16 +1,66 @@
 defmodule EctoAutomigrate do
   @moduledoc """
-  Turns Ecto schemas into a snapshot of the tables they describe, diffs two
-  snapshots and renders the difference as an Ecto migration.
+  Generates Ecto migrations from changes to your schemas, like Django's
+  `makemigrations`.
 
-  A snapshot is a map of table key to a list of columns. The key is the
-  table name, or `"prefix.table"` for a schema with `@schema_prefix`. Each
-  column is a map with `:name`, `:type` (the migration type as Elixir source,
-  e.g. `":string"` or `"references(:users)"`), `:pk` and `:ref` (the key of
-  the referenced table, if any).
+  Edit your schemas, run one command, get the migration:
 
-  Most people only need `mix ecto.gen.auto_migration`.
+      mix ecto.gen.auto_migration
+
+  Most projects only need that task: see `Mix.Tasks.Ecto.Gen.AutoMigration` for
+  its options, and [Getting started](getting_started.md) for a first run.
+
+  ## Public API
+
+  The functions here are what the task is made of. Use them to build a task of your
+  own, or to see what a change would generate:
+
+    * `snapshot/1` - describe the tables of a list of schemas
+    * `diff/2` - the operations that turn one snapshot into another
+    * `order/1` - put operations in an order they can run in
+    * `table_rename_candidates/2` and `rename_candidates/1` - drops and creates that
+      may be renames
+    * `rename_table/3` and `rename/4` - turn them into renames
+    * `render/3` - the source of a migration
+    * `render_safe/3` - the sources of migrations for a database in use
+
+  ## Example
+
+      old = EctoAutomigrate.snapshot([MyApp.PostV1])
+      new = EctoAutomigrate.snapshot([MyApp.Post])
+
+      ops = EctoAutomigrate.diff(old, new)
+      IO.puts(EctoAutomigrate.render(MyApp.Repo.Migrations.AlterPosts, ops))
+
+  Nothing here reads or changes a database.
   """
+
+  @typedoc """
+  A column. `:type` is the migration type as Elixir source, such as `":string"` or
+  `"references(:users)"`. `:pk` tells if it is part of the primary key, and `:ref` is
+  the table it references, if any.
+  """
+  @type column :: %{name: atom, type: String.t(), pk: boolean, ref: table | nil}
+
+  @typedoc ~S(The name of a table, or `"prefix.table"` for a schema with `@schema_prefix`.)
+  @type table :: String.t()
+
+  @typedoc "The tables a list of schemas describes."
+  @type snapshot :: %{table => [column]}
+
+  @typedoc "A change to a column. `:modify` and `:rename` hold two columns."
+  @type change ::
+          {:add, column}
+          | {:remove, column}
+          | {:modify, new :: column, old :: column}
+          | {:rename, from :: column, to :: column}
+
+  @typedoc "A change to a table."
+  @type operation ::
+          {:create, table, [column]}
+          | {:drop, table, [column]}
+          | {:alter, table, [change]}
+          | {:rename_table, from :: table, to :: table, [column]}
 
   @default_pk %{name: :id, type: ":bigserial", pk: true, ref: nil}
   @dsl [
@@ -30,7 +80,9 @@ defmodule EctoAutomigrate do
     timestamps: 1
   ]
 
+  @doc group: :snapshots
   @doc "Builds the snapshot of every table described by `schemas`."
+  @spec snapshot([module]) :: snapshot
   def snapshot(schemas) do
     schemas
     |> Enum.filter(&(&1.__schema__(:source) && not abstract?(&1)))
@@ -127,10 +179,12 @@ defmodule EctoAutomigrate do
     end)
   end
 
+  @doc group: :snapshots
   @doc """
   Diffs two snapshots into a list of operations: creates, alters, then drops.
   `render/3` puts them in an order they can run in, see `order/1`.
   """
+  @spec diff(snapshot, snapshot) :: [operation]
   def diff(old, new) do
     creates = for {t, cols} <- Enum.sort(new), not Map.has_key?(old, t), do: {:create, t, cols}
     drops = for {t, cols} <- Enum.sort(old), not Map.has_key?(new, t), do: {:drop, t, cols}
@@ -145,12 +199,14 @@ defmodule EctoAutomigrate do
     creates ++ alters ++ drops
   end
 
+  @doc group: :snapshots
   @doc """
   Orders `ops` so that they can run: table renames first, a table is created
   before the tables that reference it and dropped after them, and a column
   is added, renamed or retyped before a new table references it, in an
   alter of its own before the rest of its table's changes.
   """
+  @spec order([operation]) :: [operation]
   def order(ops) do
     renames = for {:rename_table, _, _, _} = op <- ops, do: op
     creates = for {:create, _, _} = op <- ops, do: op
@@ -200,12 +256,14 @@ defmodule EctoAutomigrate do
     changed ++ for(col <- old, col.name not in names, do: {:remove, col})
   end
 
+  @doc group: :renames
   @doc """
   Table renames the diff can't tell apart from a drop plus a create:
   `{from, to}` for each dropped and created table, in the same prefix, whose
   columns match once references to `from` point to `to`, or share more than
   half of their columns (ids and timestamps aside). Exact matches come first.
   """
+  @spec table_rename_candidates(snapshot, snapshot) :: [{from :: table, to :: table}]
   def table_rename_candidates(old, new) do
     for {from, _} <- Enum.sort(old),
         not Map.has_key?(new, from),
@@ -229,11 +287,13 @@ defmodule EctoAutomigrate do
 
   defp generic?(col), do: col.pk or col.name in [:inserted_at, :updated_at]
 
+  @doc group: :renames
   @doc """
   Renames table `from` to `to` in `snapshot`, references to it included.
   Diff the result against the new snapshot and put
   `{:rename_table, from, to, columns}` in front of the operations.
   """
+  @spec rename_table(snapshot, from :: table, to :: table) :: snapshot
   def rename_table(snapshot, from, to) do
     {cols, rest} = Map.pop!(snapshot, from)
 
@@ -249,6 +309,7 @@ defmodule EctoAutomigrate do
 
   defp retarget(col, _from, _to), do: col
 
+  @doc group: :renames
   @doc """
   Column renames the diff can't tell apart from a removal plus an addition:
   `{table, removed, added}` for each pair of columns in one table with the same
@@ -256,6 +317,7 @@ defmodule EctoAutomigrate do
   name come first; the others were renamed and retyped at once, if at all.
   """
   # ponytail: every removed/added pair with a matching reference is offered, so a table with many unrelated changes asks many questions; rank by name similarity if that gets in the way
+  @spec rename_candidates([operation]) :: [{table, removed :: column, added :: column}]
   def rename_candidates(ops) do
     for {:alter, t, changes} <- ops,
         {:remove, removed} <- changes,
@@ -266,10 +328,12 @@ defmodule EctoAutomigrate do
     |> Enum.sort_by(fn {_, removed, added} -> removed.type != added.type end)
   end
 
+  @doc group: :renames
   @doc """
   Turns the removal of `from` and the addition of `to` in `table` into a
   rename, followed by a `modify` when the type changed too.
   """
+  @spec rename([operation], table, from :: column, to :: column) :: [operation]
   def rename(ops, table, from, to) do
     retype = if from.type == to.type, do: [], else: [{:modify, to, %{from | name: to.name}}]
 
@@ -314,6 +378,7 @@ defmodule EctoAutomigrate do
     end
   end
 
+  @doc group: :rendering
   @doc """
   Renders `ops`, in the order `order/1` gives, as the source of migration
   `module`. Uses `change/0`, or `up/0` and `down/0` when a table is dropped,
@@ -324,6 +389,7 @@ defmodule EctoAutomigrate do
   out the primary keys, timestamps and references it would otherwise leave
   to Ecto's defaults, which those settings change.
   """
+  @spec render(module, [operation], keyword) :: String.t()
   def render(module, ops, config \\ []),
     do: render_ops(module, ops, %{safe: false, config: config})
 
@@ -361,6 +427,7 @@ defmodule EctoAutomigrate do
     end)
   end
 
+  @doc group: :rendering
   @doc """
   Renders `ops` as migrations that don't lock tables in use, for
   `--safe`. Returns `[{suffix, source}]`, to be run in this order:
@@ -373,6 +440,9 @@ defmodule EctoAutomigrate do
   Parts with nothing to do are left out. Each module is `module` followed by
   the camelized suffix. `config` is the repo's config, as in `render/3`.
   """
+  @spec render_safe(module, [operation], keyword) :: [
+          {suffix :: String.t(), source :: String.t()}
+        ]
   def render_safe(module, ops, config \\ []) do
     # Indexes are dropped before the changes run, so under the table's old name.
     renamed = Map.new(for {:rename_table, from, to, _} <- ops, do: {to, from})
