@@ -8,6 +8,11 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     def __adapter__, do: nil
   end
 
+  defmodule ChildRepo do
+    def config, do: [otp_app: :child]
+    def __adapter__, do: nil
+  end
+
   setup do
     File.rm_rf!("tmp")
     Mix.shell(Mix.Shell.Process)
@@ -23,12 +28,57 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
   defp migrations, do: @priv |> Path.join("migrations/*.exs") |> Path.wildcard() |> Enum.sort()
 
   test "versions go after the newest one, even if it isn't a valid date" do
+    File.mkdir_p!("#{@priv}/migrations")
+
     for file <- ~w(00000000000001_init.exs 20240230120000_x.exs 29990101000000_future.exs),
-        do: File.mkdir_p!("#{@priv}/migrations") && File.touch!("#{@priv}/migrations/#{file}")
+        do: File.touch!("#{@priv}/migrations/#{file}")
 
     File.write!("#{@priv}/schema_snapshot.exs", "%{version: 1, tables: [{\"gone\", []}]}")
     run(["drop_gone"])
 
     assert List.last(migrations()) == "#{@priv}/migrations/29990101000001_drop_gone.exs"
+  end
+
+  # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
+  # priv path (apps/child/priv/...) is only checked by hand
+  test "in an umbrella, schemas come from the repo's :otp_app" do
+    File.mkdir_p!("tmp/umbrella/apps/child/lib")
+
+    File.write!("tmp/umbrella/mix.exs", """
+    defmodule Umbrella.MixProject do
+      use Mix.Project
+      def project, do: [apps_path: "apps"]
+    end
+    """)
+
+    File.write!("tmp/umbrella/apps/child/mix.exs", """
+    defmodule Child.MixProject do
+      use Mix.Project
+      def project, do: [app: :child, version: "0.1.0"]
+    end
+    """)
+
+    File.write!("tmp/umbrella/apps/child/lib/note.ex", """
+    defmodule Child.Note do
+      use Ecto.Schema
+      schema "notes", do: field(:body, :string)
+    end
+    """)
+
+    # Compiling the umbrella prunes the code path to its deps, which are none: load what the
+    # task needs first, and put the path back after.
+    for app <- [:ecto, :ecto_automigrate, :mix],
+        do: app |> Application.spec(:modules) |> Code.ensure_all_loaded!()
+
+    paths = :code.get_path()
+
+    Mix.Project.in_project(:umbrella, "tmp/umbrella", fn _ ->
+      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(ChildRepo), "--dry-run"])
+    end)
+
+    :code.set_path(paths)
+
+    assert_received {:mix_shell, :info, ["defmodule " <> _ = source]}
+    assert source =~ "create table(:notes)"
   end
 end
