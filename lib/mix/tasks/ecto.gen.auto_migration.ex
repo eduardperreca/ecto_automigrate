@@ -156,24 +156,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
           repo in Application.get_env(other, :ecto_repos, []),
           do: other
 
-    apps = [app, Mix.Project.config()[:app] | users]
-
-    modules =
-      for app <- Enum.uniq(apps), app != nil do
-        case Application.load(app) do
-          :ok ->
-            :ok
-
-          {:error, {:already_loaded, _}} ->
-            :ok
-
-          error ->
-            Mix.raise("Could not load #{inspect(app)} to read its schemas: #{inspect(error)}")
-        end
-
-        Application.spec(app, :modules)
-      end
-      |> List.flatten()
+    # The repo's :otp_app may only be where its config lives, not an application: skip it then.
+    own = Enum.uniq([Mix.Project.config()[:app] | users]) -- [nil]
+    modules = Enum.uniq(Enum.flat_map(own, &modules(&1, true)) ++ modules(app, false))
 
     config = Application.get_env(:ecto_automigrate, repo, [])
     only = config[:only]
@@ -182,6 +167,15 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       (only == nil or under?(mod, only)) and not under?(mod, config[:ignore] || []) and
         Code.ensure_loaded?(mod) and function_exported?(mod, :__schema__, 1)
     end)
+  end
+
+  defp modules(app, required?) do
+    case Application.load(app) do
+      :ok -> Application.spec(app, :modules)
+      {:error, {:already_loaded, _}} -> Application.spec(app, :modules)
+      _ when not required? -> []
+      error -> Mix.raise("Could not load #{inspect(app)} to read its schemas: #{inspect(error)}")
+    end
   end
 
   defp under?(mod, roots),

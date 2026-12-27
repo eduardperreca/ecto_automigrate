@@ -86,9 +86,22 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     assert [".formatter.exs", _] = migrations()
   end
 
-  test "an app that doesn't load stops the task" do
-    assert_raise Mix.Error, ~r/Could not load :no_such_app/, fn ->
-      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoAppRepo)])
+  test "an otp_app that is only a config key is skipped, the project's own app must load" do
+    Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoAppRepo)])
+    assert_received {:mix_shell, :info, ["No schema changes" <> _]}
+
+    # No compilers, so no .app file.
+    File.mkdir_p!("tmp/noapp")
+
+    File.write!("tmp/noapp/mix.exs", """
+    defmodule Noapp.MixProject do
+      use Mix.Project
+      def project, do: [app: :noapp, version: "0.1.0", compilers: []]
+    end
+    """)
+
+    assert_raise Mix.Error, ~r/Could not load :noapp/, fn ->
+      in_fixture("tmp/noapp", fn -> dry_run(Repo) end)
     end
   end
 
