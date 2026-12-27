@@ -109,7 +109,7 @@ defmodule EctoAutomigrate do
   defp key(nil, source), do: source
   defp key(prefix, source), do: "#{prefix}.#{source}"
 
-  # plain: the type as a plain column, see snapshot/3.
+  # plain: the type as a plain column, see snapshot/3. Abstract tables are polymorphic: no reference.
   # ponytail: a reference from a prefixed table to an unprefixed one gets the owner's prefix, as Ecto defaults to; add prefix: "public" by hand
   defp ref_code(related, key, key_type) do
     type = migration_type(key_type)
@@ -120,7 +120,13 @@ defmodule EctoAutomigrate do
       |> Enum.filter(&elem(&1, 1))
       |> Enum.map(fn {k, v} -> ", #{k}: #{inspect(v)}" end)
 
-    %{type: "references(#{source(key(related))}#{opts})", ref: key(related), plain: inspect(type)}
+    if abstract?(related),
+      do: %{type: inspect(type), ref: nil},
+      else: %{
+        type: "references(#{source(key(related))}#{opts})",
+        ref: key(related),
+        plain: inspect(type)
+      }
   end
 
   defp migration_type(type) do

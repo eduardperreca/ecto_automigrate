@@ -143,6 +143,11 @@ defmodule EctoAutomigrateTest do
     assert %{ref: "users"} = Enum.find(snap["posts"], &(&1.name == :user_id))
   end
 
+  test "a belongs_to to an abstract table is a plain column" do
+    assert [_, %{name: :comment_id, type: ":bigint", ref: nil}] =
+             snapshot([Reply, Comment])["replies"]
+  end
+
   test "abstract tables are skipped" do
     assert Map.keys(snapshot([Comment, User])) == ["users"]
   end
