@@ -23,6 +23,9 @@
   the `priv` of the repo's `:otp_app`, as `mix ecto.gen.migration` does.
   Run from one of the apps, it stops with an error instead of missing the
   other apps' tables.
+- The task stops with an error when an app it reads schemas from can't be
+  loaded, or when it finds no schemas but the snapshot has tables, instead
+  of generating a drop for every table.
 - Migrations are found when the project path holds glob characters such
   as `[`, `{` or `?`.
 - Abstract tables (`schema "abstract table: comments"`) are skipped instead

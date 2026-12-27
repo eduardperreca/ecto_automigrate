@@ -4,9 +4,29 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
   # Glob characters in the path: it must be listed, not matched.
   @priv "tmp/[x]/repo"
 
+  defmodule Note do
+    use Ecto.Schema
+    schema("notes", do: field(:body, :string))
+  end
+
   defmodule Repo do
+    def config, do: [otp_app: :fixture, priv: "tmp/[x]/repo"]
+    def __adapter__, do: nil
+  end
+
+  defmodule NoAppRepo do
+    def config, do: [otp_app: :no_such_app, priv: "tmp/[x]/repo"]
+    def __adapter__, do: nil
+  end
+
+  defmodule NoSchemasRepo do
     def config, do: [otp_app: :ecto_automigrate, priv: "tmp/[x]/repo"]
     def __adapter__, do: nil
+  end
+
+  setup_all do
+    :application.load({:application, :fixture, [modules: [Note], vsn: ~c"0.1.0"]})
+    :ok
   end
 
   defmodule ChildRepo do
@@ -43,6 +63,23 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     run(["drop_gone"])
 
     assert List.last(migrations()) == "29990101000001_drop_gone.exs"
+  end
+
+  test "an app that doesn't load stops the task" do
+    assert_raise Mix.Error, ~r/Could not load :no_such_app/, fn ->
+      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoAppRepo)])
+    end
+  end
+
+  test "no schemas at all for a snapshot with tables stops the task" do
+    File.mkdir_p!(@priv)
+    File.write!("#{@priv}/schema_snapshot.exs", "%{version: 1, tables: [{\"gone\", []}]}")
+
+    assert_raise Mix.Error, ~r/Found no schemas/, fn ->
+      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(NoSchemasRepo)])
+    end
+
+    assert File.ls!(@priv) == ["schema_snapshot.exs"]
   end
 
   test "existing migrations are found under a path with glob characters" do
