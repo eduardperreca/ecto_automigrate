@@ -232,11 +232,15 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       |> Path.join("*.exs")
       |> Path.wildcard()
       |> Enum.flat_map(fn file ->
-        case Regex.run(~r/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/, Path.basename(file),
-               capture: :all_but_first
-             ) do
-          [y, mo, d, h, mi, s] -> [NaiveDateTime.from_iso8601!("#{y}-#{mo}-#{d}T#{h}:#{mi}:#{s}")]
-          nil -> []
+        # ponytail: versions that aren't valid dates (00000000000001_init.exs) are skipped; an invalid one later than now could be reused
+        with [y, mo, d, h, mi, s] <-
+               Regex.run(~r/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)_/, Path.basename(file),
+                 capture: :all_but_first
+               ),
+             {:ok, version} <- NaiveDateTime.from_iso8601("#{y}-#{mo}-#{d}T#{h}:#{mi}:#{s}") do
+          [version]
+        else
+          _ -> []
         end
       end)
       |> Enum.max(NaiveDateTime, fn -> now end)
