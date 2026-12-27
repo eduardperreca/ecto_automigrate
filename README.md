@@ -155,10 +155,10 @@ removals, renames, type changes and raw SQL turned off
   keeps its primary key flag and the table it references, and a table only
   if it keeps more than half of its columns. Anything else shows up as a drop
   plus a create: split the change in two migrations, or fix it by hand.
-- **Renames expect Ecto's default constraint names.** Renaming a table or a
+- **Renames follow Ecto's default constraint names.** Renaming a table or a
   foreign key column also renames its constraint, `table_column_fkey`, with
-  Postgres' `RENAME CONSTRAINT`. If yours has another name, or the table was
-  renamed with 0.3.0 or earlier, edit or remove that `execute` line.
+  Postgres' `RENAME CONSTRAINT`, if a constraint has that name. One with
+  another name (say, from a table renamed with 0.3.0 or earlier) keeps it.
 - **No unique indexes, constraints, `null:` or defaults.** Schemas don't
   declare them, so add them to the generated file.
 - **Type changes Postgres can't cast** (say `:string` to `:integer`) fail at

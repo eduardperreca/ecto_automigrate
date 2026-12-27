@@ -26,6 +26,8 @@
 - A `belongs_to` to a schema left out of the repo with `only:` or `ignore:`
   is a plain column instead of a reference to a table the database doesn't
   have.
+- A rename no longer aborts the migration when the foreign key constraint
+  doesn't have Ecto's default name: it is renamed only if it exists.
 
 ## 0.4.0
 
