@@ -94,6 +94,12 @@ defmodule EctoAutomigrateTest do
            ]
   end
 
+  test "a belongs_to to a schema outside the set is a plain column" do
+    snap = snapshot([Post, Tag])
+    assert Map.keys(snap) == ["posts", "posts_tags", "tags"]
+    assert %{type: ":bigint", ref: nil} = Enum.find(snap["posts"], &(&1.name == :user_id))
+  end
+
   test "abstract tables are skipped" do
     assert Map.keys(snapshot([Comment, User])) == ["users"]
   end
