@@ -350,6 +350,18 @@ defmodule EctoAutomigrateTest do
              ~s(ALTER TABLE "articles" RENAME CONSTRAINT "posts_user_id_fkey" TO "articles_user_id_fkey")
   end
 
+  test "a renamed constraint is looked up under the name Postgres cut to 63 bytes" do
+    long = String.duplicate("a", 60)
+    cols = [%{name: :user_id, type: "references(:users)", pk: false, ref: "users"}]
+    src = render(Repo.Migrations.Rename, [{:rename_table, "posts", long, cols}])
+    cut = binary_part("#{long}_user_id_fkey", 0, 63)
+
+    assert src =~ ~s(WHERE conname = 'posts_user_id_fkey')
+    assert src =~ ~s(WHERE conname = '#{cut}')
+    assert src =~ ~s(RENAME CONSTRAINT "#{cut}" TO "posts_user_id_fkey")
+    refute src =~ "#{long}_user_id_fkey"
+  end
+
   test "@schema_prefix goes into table, index and references" do
     snap = snapshot([Invoice, Customer])
     assert Map.keys(snap) == ["billing.customers", "billing.invoices"]
