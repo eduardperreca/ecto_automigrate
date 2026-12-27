@@ -25,7 +25,7 @@
   schemas of every app that lists the repo in `:ecto_repos` and writing to
   the `priv` of the repo's `:otp_app`, as `mix ecto.gen.migration` does.
   Run from one of the apps, it stops with an error instead of missing the
-  other apps' tables.
+  other apps' tables. The task warns when a migration drops tables, naming them.
 - The task stops with an error when the project's app, or an umbrella app
   it reads, can't be loaded, or when it finds no schemas but the snapshot
   has tables, instead of generating a drop for every table. A repo

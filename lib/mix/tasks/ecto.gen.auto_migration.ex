@@ -121,6 +121,17 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       true ->
         {old, table_renames} = ask_table_renames(old, new, [], [])
         ops = ask_renames(table_renames ++ EctoAutomigrate.diff(old, new), [])
+
+        # Schemas don't name their repo: a table whose schemas weren't read looks dropped.
+        dropped = for {:drop, t, _} <- ops, do: t
+
+        if dropped != [] do
+          Mix.shell().error("""
+          Dropping #{Enum.join(dropped, ", ")}. If their schemas still exist, check only: and \
+          ignore:, and in an umbrella that the app defining them lists #{inspect(repo)} in :ecto_repos.\
+          """)
+        end
+
         name = unique(migrations, Macro.underscore(List.first(names) || default_name(ops)))
 
         module = Module.concat([repo, Migrations, Macro.camelize(name)])
