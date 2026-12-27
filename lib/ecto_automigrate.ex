@@ -270,14 +270,95 @@ defmodule EctoAutomigrate do
   Renders `ops` as the source of migration `module`. Uses `change/0`, or
   `up/0` and `down/0` when a table is dropped, since Ecto cannot reverse that.
   """
-  def render(module, ops) do
+  def render(module, ops), do: render(module, ops, false)
+
+  defp render(module, ops, safe) do
     body =
       if Enum.any?(ops, &match?({:drop, _, _}, &1)) do
-        "def up do\n#{statements(ops)}\nend\n\ndef down do\n#{statements(invert(ops))}\nend"
+        "def up do\n#{statements(ops, safe)}\nend\n\ndef down do\n#{statements(invert(ops), safe)}\nend"
       else
-        "def change do\n#{statements(ops)}\nend"
+        "def change do\n#{statements(ops, safe)}\nend"
       end
 
+    migration(module, body)
+  end
+
+  @doc """
+  Renders `ops` as migrations that don't lock tables in use, for
+  `--safe`. Returns `[{suffix, source}]`, to be run in this order:
+
+    * `"_drop_indexes"` - drops the indexes of removed foreign keys concurrently
+    * `""` - the changes, with new foreign keys added `NOT VALID`
+    * `"_add_indexes"` - creates the indexes of new foreign keys concurrently
+    * `"_validate_foreign_keys"` - validates the new foreign keys
+
+  Parts with nothing to do are left out. Each module is `module` followed by
+  the camelized suffix.
+  """
+  def render_safe(module, ops) do
+    # Indexes are dropped before the changes run, so under the table's old name.
+    renamed = Map.new(for {:rename_table, from, to, _} <- ops, do: {to, from})
+
+    dropped =
+      for({:drop, t, cols} <- ops, c <- cols, c.ref, do: {t, c.name}) ++
+        for {:alter, t, changes} <- ops,
+            {:remove, c} <- changes,
+            c.ref,
+            do: {renamed[t] || t, c.name}
+
+    added =
+      for({:create, t, cols} <- ops, c <- cols, c.ref, do: {t, c.name}) ++
+        for {:alter, t, changes} <- ops, {:add, c} <- changes, c.ref, do: {t, c.name}
+
+    retyped =
+      for {:alter, t, changes} <- ops,
+          {:modify, c, prev} <- changes,
+          c.ref != nil and c.pk == prev.pk,
+          do: {t, c.name}
+
+    no_lock = "@disable_ddl_transaction true\n@disable_migration_lock true\n\n"
+
+    [
+      {"_drop_indexes", no_lock,
+       for({t, c} <- dropped, do: "drop_if_exists #{index(t, c, ", concurrently: true")}")},
+      {"", nil, ops},
+      {"_add_indexes", no_lock,
+       for({t, c} <- added, do: "create #{index(t, c, ", concurrently: true")}")},
+      {"_validate_foreign_keys", "",
+       for {t, c} <- added ++ retyped do
+         sql = "ALTER TABLE #{quoted(t, bare(t))} VALIDATE CONSTRAINT \"#{bare(t)}_#{c}_fkey\""
+         "execute ~s|#{sql}|, \"\""
+       end}
+    ]
+    |> Enum.reject(&(elem(&1, 2) == []))
+    |> Enum.map(fn
+      {"", _, ops} ->
+        {"", render(module, Enum.map(ops, &not_valid/1), true)}
+
+      {suffix, attrs, lines} ->
+        body = "#{attrs}def change do\n#{Enum.join(lines, "\n")}\nend"
+        {suffix, migration(:"#{module}#{Macro.camelize(suffix)}", body)}
+    end)
+  end
+
+  # New foreign keys skip the check of existing rows, which blocks writes; the last part runs it.
+  defp not_valid({:create, t, cols}), do: {:create, t, Enum.map(cols, &not_valid_ref/1)}
+
+  defp not_valid({:alter, t, changes}) do
+    {:alter, t,
+     Enum.map(changes, fn
+       {:add, c} -> {:add, not_valid_ref(c)}
+       {:modify, c, prev} -> {:modify, not_valid_ref(c), prev}
+       change -> change
+     end)}
+  end
+
+  defp not_valid(op), do: op
+
+  defp not_valid_ref(%{ref: nil} = c), do: c
+  defp not_valid_ref(c), do: %{c | type: String.replace_suffix(c.type, ")", ", validate: false)")}
+
+  defp migration(module, body) do
     "defmodule #{inspect(module)} do\nuse Ecto.Migration\n\n#{body}\nend"
     |> Code.format_string!(locals_without_parens: @dsl)
     |> IO.iodata_to_binary()
@@ -300,9 +381,10 @@ defmodule EctoAutomigrate do
   defp invert_change({:modify, col, prev}), do: {:modify, prev, col}
   defp invert_change({:rename, from, to}), do: {:rename, to, from}
 
-  defp statements(ops), do: Enum.map_join(ops, "\n\n", &statement/1)
+  # safe: indexes go to migrations of their own, see render_safe/2.
+  defp statements(ops, safe), do: Enum.map_join(ops, "\n\n", &statement(&1, safe))
 
-  defp statement({:create, t, cols}) do
+  defp statement({:create, t, cols}, safe) do
     {opts, cols} =
       if Enum.filter(cols, & &1.pk) == [@default_pk],
         do: {"", cols -- [@default_pk]},
@@ -314,21 +396,23 @@ defmodule EctoAutomigrate do
     Enum.join(
       [
         "create #{table(t, opts)} do\n#{Enum.join(lines, "\n")}\nend\n"
-        | indexes(t, cols, "create")
+        | indexes(t, cols, "create", safe)
       ],
       "\n"
     )
   end
 
-  defp statement({:drop, t, _cols}), do: "drop #{table(t)}"
+  defp statement({:drop, t, _cols}, _safe), do: "drop #{table(t)}"
 
-  defp statement({:rename_table, from, to, cols}) do
-    follow = for %{ref: ref, name: name} <- cols, ref, do: rename_fk(to, name, {from, name})
+  defp statement({:rename_table, from, to, cols}, safe) do
+    follow =
+      for %{ref: ref, name: name} <- cols, ref, do: rename_fk(to, name, {from, name}, safe)
+
     Enum.join(["rename #{table(from)}, to: #{table(to)}" | follow], "\n\n")
   end
 
   # Renames are statements of their own: render runs of them between alter blocks, in order.
-  defp statement({:alter, t, changes}) do
+  defp statement({:alter, t, changes}, safe) do
     changes
     |> Enum.chunk_by(&match?({:rename, _, _}, &1))
     |> Enum.map_join("\n\n", fn
@@ -341,14 +425,14 @@ defmodule EctoAutomigrate do
         follow =
           for {:rename, from, %{ref: ref} = to} <- renames,
               ref,
-              do: rename_fk(t, to.name, {t, from.name})
+              do: rename_fk(t, to.name, {t, from.name}, safe)
 
         Enum.join([lines | follow], "\n\n")
 
       changes ->
         # drop_if_exists: the table may predate the indexes, or come from --baseline.
-        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists")
-        creates = indexes(t, for({:add, c} <- changes, do: c), "create")
+        drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists", safe)
+        creates = indexes(t, for({:add, c} <- changes, do: c), "create", safe)
         alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
         Enum.join(drops ++ [alter | creates], "\n\n")
     end)
@@ -356,28 +440,35 @@ defmodule EctoAutomigrate do
 
   # Postgres keeps the names of indexes and constraints when a table or column is renamed. Ecto derives
   # them from the current names, so a later migration would miss the old ones or collide with them.
-  defp rename_fk(t, column, {old_t, old_column}) do
+  defp rename_fk(t, column, {old_t, old_column}, safe) do
     old = "#{bare(old_t)}_#{old_column}"
     new = "#{bare(t)}_#{column}"
 
-    Enum.join(
-      [
-        "drop_if_exists #{index(t, column, ", name: #{inspect("#{old}_index")}")}",
-        "create #{index(t, column)}",
-        "execute #{rename_constraint(t, "#{old}_fkey", "#{new}_fkey")}, #{rename_constraint(t, "#{new}_fkey", "#{old}_fkey")}"
-      ],
-      "\n"
-    )
+    index =
+      if safe do
+        # ponytail: renames the index only if it exists; a table from before 0.2 or --baseline stays without one
+        "execute #{rename_index(t, "#{old}_index", "#{new}_index")}, #{rename_index(t, "#{new}_index", "#{old}_index")}"
+      else
+        "drop_if_exists #{index(t, column, ", name: #{inspect("#{old}_index")}")}\ncreate #{index(t, column)}"
+      end
+
+    "#{index}\nexecute #{rename_constraint(t, "#{old}_fkey", "#{new}_fkey")}, #{rename_constraint(t, "#{new}_fkey", "#{old}_fkey")}"
   end
 
-  # Ecto has no function for this.
-  defp rename_constraint(t, from, to) do
-    table = Enum.map_join(prefix(t) ++ [bare(t)], ".", &~s("#{&1}"))
-    "~s|ALTER TABLE #{table} RENAME CONSTRAINT \"#{from}\" TO \"#{to}\"|"
-  end
+  # Ecto has no function for these. Renaming an index doesn't rebuild it, unlike drop and create.
+  defp rename_constraint(t, from, to),
+    do: "~s|ALTER TABLE #{quoted(t, bare(t))} RENAME CONSTRAINT \"#{from}\" TO \"#{to}\"|"
+
+  defp rename_index(t, from, to),
+    do: "~s|ALTER INDEX IF EXISTS #{quoted(t, from)} RENAME TO \"#{to}\"|"
+
+  # name, quoted, in the Postgres schema of table key t.
+  defp quoted(t, name), do: Enum.map_join(prefix(t) ++ [name], ".", &~s("#{&1}"))
 
   # ponytail: only foreign keys get an index; a column changed to or from a reference keeps what it had
-  defp indexes(t, cols, verb),
+  defp indexes(_t, _cols, _verb, true), do: []
+
+  defp indexes(t, cols, verb, false),
     do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} #{index(t, c.name)}")
 
   defp change({:add, c}), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"

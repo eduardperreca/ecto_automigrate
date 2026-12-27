@@ -279,6 +279,53 @@ defmodule EctoAutomigrateTest do
     assert {:ok, _} = Code.string_to_quoted(src)
   end
 
+  test "--safe moves foreign key indexes and validation to migrations of their own" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    user_id = %{name: :user_id, type: "references(:users)", pk: false, ref: "users"}
+
+    ops = [
+      {:create, "comments", [id, user_id]},
+      {:alter, "posts",
+       [
+         {:rename, user_id, %{user_id | name: :author_id}},
+         {:remove, %{user_id | name: :editor_id}}
+       ]},
+      {:alter, "reviews", [{:modify, user_id, %{user_id | type: ":bigint", ref: nil}}]}
+    ]
+
+    assert [
+             {"_drop_indexes", drops},
+             {"", main},
+             {"_add_indexes", adds},
+             {"_validate_foreign_keys", validate}
+           ] =
+             render_safe(Repo.Migrations.Safe, ops)
+
+    assert drops =~ "defmodule Repo.Migrations.SafeDropIndexes do"
+    assert drops =~ "@disable_ddl_transaction true\n  @disable_migration_lock true"
+    assert drops =~ "drop_if_exists index(:posts, [:editor_id], concurrently: true)"
+
+    assert main =~ "add :user_id, references(:users, validate: false)"
+    assert main =~ "remove :editor_id, references(:users)\n"
+
+    assert main =~
+             ~s(ALTER INDEX IF EXISTS "posts_user_id_index" RENAME TO "posts_author_id_index")
+
+    refute main =~ "index("
+
+    assert adds =~ "@disable_migration_lock true"
+    assert adds =~ "create index(:comments, [:user_id], concurrently: true)"
+
+    assert validate =~
+             ~s(execute ~s|ALTER TABLE "comments" VALIDATE CONSTRAINT "comments_user_id_fkey"|, "")
+
+    assert main =~ "modify :user_id, references(:users, validate: false), from: :bigint"
+    assert validate =~ ~s(VALIDATE CONSTRAINT "reviews_user_id_fkey")
+
+    # Nothing to index or validate: just the migration.
+    assert [{"", _}] = render_safe(Repo.Migrations.Safe, [{:create, "tags", [id]}])
+  end
+
   test "no changes, no ops" do
     snap = snapshot([User, Post, Tag])
     assert diff(snap, snap) == []
