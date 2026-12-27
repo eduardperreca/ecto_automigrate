@@ -521,10 +521,19 @@ defmodule EctoAutomigrate do
   # Ecto has no function for these. Renaming an index doesn't rebuild it, unlike drop and create.
   # Postgres has no RENAME CONSTRAINT IF EXISTS: a constraint with another name is left alone.
   defp rename_constraint(t, from, to) do
-    table = quoted(t, bare(t))
+    {table, from, to} = {quoted(t, bare(t)), pg_name(from), pg_name(to)}
 
     "~s|DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '#{from}' AND conrelid = '#{table}'::regclass) " <>
       "THEN ALTER TABLE #{table} RENAME CONSTRAINT \"#{from}\" TO \"#{to}\"; END IF; END $$|"
+  end
+
+  # Postgres cuts identifiers to 63 bytes, whole characters, but not the string the guard compares.
+  defp pg_name(name) do
+    name
+    |> String.codepoints()
+    |> Enum.reduce_while("", fn c, acc ->
+      if byte_size(acc <> c) > 63, do: {:halt, acc}, else: {:cont, acc <> c}
+    end)
   end
 
   defp rename_index(t, from, to),

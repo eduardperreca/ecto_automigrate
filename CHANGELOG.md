@@ -29,7 +29,8 @@
   is a plain column instead of a reference to a table the database doesn't
   have.
 - A rename no longer aborts the migration when the foreign key constraint
-  doesn't have Ecto's default name: it is renamed only if it exists.
+  doesn't have Ecto's default name: it is renamed only if it exists. Names
+  longer than 63 bytes are looked up as Postgres cut them.
 - A new table that references a column added to an existing table in the
   same migration (`belongs_to ..., references: :uuid`) is created after that
   column is added. Postgres still needs a unique index on the column, which
