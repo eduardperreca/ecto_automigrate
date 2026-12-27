@@ -115,7 +115,10 @@ config :ecto_automigrate, MyApp.Repo, ignore: [MyApp.Reports.DailyView]
 config :ecto_automigrate, MyApp.BillingRepo, only: [MyApp.Billing]
 ```
 
-In an umbrella, run the task from the umbrella root, not from one of its apps.
+In an umbrella, run the task from the umbrella root, not from one of its apps,
+and list the repo in `:ecto_repos` of every app with schemas on it (Phoenix
+umbrellas list it only in the repo's own app). The tables of an app that
+doesn't would be dropped; the task warns when a migration drops tables.
 
 ## How it works
 

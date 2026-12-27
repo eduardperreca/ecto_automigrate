@@ -63,6 +63,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     run(["drop_gone"])
 
     assert List.last(migrations()) == "29990101000001_drop_gone.exs"
+    assert_received {:mix_shell, :error, ["Dropping gone. If their schemas still exist" <> _]}
   end
 
   test "a lockfile elsewhere, without an umbrella, is fine" do
