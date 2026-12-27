@@ -128,13 +128,12 @@ defmodule EctoAutomigrate do
   end
 
   @doc """
-  Diffs two snapshots into a list of operations, ordered so that a table is
-  created before the tables that reference it and dropped after them, and a
-  column is added before a new table references it.
+  Diffs two snapshots into a list of operations: creates, alters, then drops.
+  `render/3` puts them in an order they can run in, see `order/1`.
   """
   def diff(old, new) do
-    creates = for {t, cols} <- new, not Map.has_key?(old, t), do: {:create, t, cols}
-    drops = for {t, cols} <- old, not Map.has_key?(new, t), do: {:drop, t, cols}
+    creates = for {t, cols} <- Enum.sort(new), not Map.has_key?(old, t), do: {:create, t, cols}
+    drops = for {t, cols} <- Enum.sort(old), not Map.has_key?(new, t), do: {:drop, t, cols}
 
     alters =
       for {t, cols} <- Enum.sort(new),
@@ -143,22 +142,35 @@ defmodule EctoAutomigrate do
           changes != [],
           do: {:alter, t, changes}
 
-    # A new table can reference a column added to an existing one: that column is added in an
-    # alter of its own, ordered with the creates, and the rest of the alter follows them.
-    # ponytail: a column renamed to one a new table references isn't offered as a rename
+    creates ++ alters ++ drops
+  end
+
+  @doc """
+  Orders `ops` so that they can run: table renames first, a table is created
+  before the tables that reference it and dropped after them, and a column
+  is added (or renamed to its name) before a new table references it, in an
+  alter of its own before the rest of its table's changes.
+  """
+  def order(ops) do
+    renames = for {:rename_table, _, _, _} = op <- ops, do: op
+    creates = for {:create, _, _} = op <- ops, do: op
+    drops = for {:drop, _, _} = op <- ops, do: op
     referenced = for {:create, _, cols} <- creates, c <- cols, c.ref, do: {c.ref, ref_column(c)}
 
     split =
-      for {:alter, t, changes} <- alters do
-        {t,
-         Enum.split_with(changes, &(elem(&1, 0) == :add and {t, elem(&1, 1).name} in referenced))}
+      for {:alter, t, changes} <- ops do
+        {t, Enum.split_with(changes, &({t, added(&1)} in referenced))}
       end
 
     early = for {t, {now, _}} <- split, now != [], do: {:alter, t, now}
     alters = for {t, {_, later}} <- split, later != [], do: {:alter, t, later}
 
-    by_refs(creates ++ early) ++ alters ++ Enum.reverse(by_refs(drops))
+    renames ++ by_refs(creates ++ early) ++ alters ++ Enum.reverse(by_refs(drops))
   end
+
+  defp added({:add, c}), do: c.name
+  defp added({:rename, _, c}), do: c.name
+  defp added(_), do: nil
 
   defp ref_column(%{type: type}) do
     case Regex.run(~r/column: :(\w+)/, type) do
@@ -257,23 +269,17 @@ defmodule EctoAutomigrate do
     retype = if from.type == to.type, do: [], else: [{:modify, to, %{from | name: to.name}}]
 
     Enum.map(ops, fn
-      {:alter, ^table, changes} = op ->
-        if {:remove, from} in changes and {:add, to} in changes,
-          do: rename_change(changes, table, from, to, retype),
-          else: op
+      {:alter, ^table, changes} ->
+        {renames, rest} =
+          changes
+          |> Kernel.--([{:remove, from}, {:add, to}])
+          |> Enum.split_with(&match?({:rename, _, _}, &1))
+
+        {:alter, table, renames ++ [{:rename, from, to} | retype ++ rest]}
 
       op ->
         op
     end)
-  end
-
-  defp rename_change(changes, table, from, to, retype) do
-    {renames, rest} =
-      changes
-      |> Kernel.--([{:remove, from}, {:add, to}])
-      |> Enum.split_with(&match?({:rename, _, _}, &1))
-
-    {:alter, table, renames ++ [{:rename, from, to} | retype ++ rest]}
   end
 
   defp by_refs(ops) do
@@ -304,8 +310,9 @@ defmodule EctoAutomigrate do
   end
 
   @doc """
-  Renders `ops` as the source of migration `module`. Uses `change/0`, or
-  `up/0` and `down/0` when a table is dropped, since Ecto cannot reverse that.
+  Renders `ops`, in the order `order/1` gives, as the source of migration
+  `module`. Uses `change/0`, or `up/0` and `down/0` when a table is dropped,
+  since Ecto cannot reverse that.
 
   `config` is the repo's config. When it sets `:migration_primary_key`,
   `:migration_timestamps` or `:migration_foreign_key`, the migration spells
@@ -316,6 +323,8 @@ defmodule EctoAutomigrate do
     do: render_ops(module, ops, %{safe: false, config: config})
 
   defp render_ops(module, ops, opts) do
+    ops = order(ops)
+
     body =
       if Enum.any?(ops, &match?({:drop, _, _}, &1)) do
         "def up do\n#{statements(ops, opts)}\nend\n\ndef down do\n#{statements(invert(ops), opts)}\nend"
