@@ -14,6 +14,11 @@
 - CI runs excellent_migrations on the generated migrations of the e2e app,
   with and without `--safe`. The `--safe` output must pass (#7).
 
+### Fixed
+
+- The task no longer crashes on migration versions that aren't valid
+  dates, such as `00000000000001_init.exs`.
+
 ## 0.4.0
 
 - Renaming a foreign key column or its table renames the index and the
