@@ -12,9 +12,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   The snapshot lives next to the migrations, in
   `priv/repo/schema_snapshot.exs`. Commit it with the migration.
 
-  When a table or column disappears and an identical one shows up under
+  When a table or column disappears and a similar one shows up under
   another name, the task asks whether it was renamed, so that its data is
-  kept.
+  kept. A column renamed and retyped at once is renamed, then modified.
 
   ## Options
 
@@ -156,8 +156,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       [{from, to} = candidate | _] ->
         if Mix.shell().yes?("Did you rename table #{from} to #{to}?") do
           renamed = EctoAutomigrate.rename_table(old, from, to)
-
-          ask_table_renames(renamed, new, declined, [{:rename_table, from, to, new[to]} | renames])
+          # The columns as they are when the rename runs: changes to them follow it.
+          op = {:rename_table, from, to, renamed[to]}
+          ask_table_renames(renamed, new, declined, [op | renames])
         else
           ask_table_renames(old, new, [candidate | declined], renames)
         end
@@ -170,10 +171,21 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         ops
 
       [{t, from, to} = candidate | _] ->
-        if Mix.shell().yes?("Did you rename #{t}.#{from.name} to #{t}.#{to.name}?"),
+        if rename?(t, from, to),
           do: ask_renames(EctoAutomigrate.rename(ops, t, from, to), declined),
           else: ask_renames(ops, [candidate | declined])
     end
+  end
+
+  defp rename?(t, %{type: type} = from, %{type: type} = to),
+    do: Mix.shell().yes?("Did you rename #{t}.#{from.name} to #{t}.#{to.name}?")
+
+  # A retyped column is a weaker guess, so no is the default.
+  defp rename?(t, from, to) do
+    Mix.shell().yes?(
+      "Did you rename #{t}.#{from.name} to #{t}.#{to.name} and change its type from #{from.type} to #{to.type}?",
+      default: :no
+    )
   end
 
   defp default_name([op | rest]) do

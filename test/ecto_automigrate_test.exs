@@ -188,6 +188,67 @@ defmodule EctoAutomigrateTest do
     assert src =~ "def change do\n    rename table(:tags), to: table(:labels)"
   end
 
+  test "a column renamed and retyped at once is renamed, then modified" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    stars = %{name: :stars, type: ":integer", pk: false, ref: nil}
+    rating = %{stars | name: :rating, type: ":float"}
+    title = %{name: :title, type: ":string", pk: false, ref: nil}
+    ops = diff(%{"reviews" => [id, stars]}, %{"reviews" => [id, rating, title]})
+
+    # Every retyped pair is offered (with no as the default answer), in column order.
+    assert [{"reviews", ^stars, ^rating}, {"reviews", ^stars, ^title}] = rename_candidates(ops)
+
+    src = render(Repo.Migrations.Rename, rename(ops, "reviews", stars, rating))
+
+    assert src =~
+             "rename table(:reviews), :stars, to: :rating\n\n    alter table(:reviews) do\n      modify :rating, :float, from: :integer\n      add :title, :string"
+
+    {:ok, _} = Code.string_to_quoted(src)
+
+    [{:alter, "reviews", changes}] = rename(ops, "reviews", stars, rating)
+
+    assert [
+             {:rename, ^stars, ^rating},
+             {:modify, ^rating, %{name: :rating, type: ":integer"}} | _
+           ] = changes
+  end
+
+  test "same-type renames are offered before retyped ones" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    body = %{name: :body, type: ":string", pk: false, ref: nil}
+    content = %{body | name: :content}
+    views = %{name: :views, type: ":integer", pk: false, ref: nil}
+    ops = diff(%{"posts" => [id, body]}, %{"posts" => [id, views, content]})
+
+    assert [{"posts", ^body, ^content}, {"posts", ^body, ^views}] = rename_candidates(ops)
+    assert rename_candidates(rename(ops, "posts", body, content)) == []
+  end
+
+  test "a table renamed and altered at once is still offered as a rename" do
+    id = %{name: :id, type: ":bigserial", pk: true, ref: nil}
+    col = fn name, type -> %{name: name, type: type, pk: false, ref: nil} end
+    stamps = [col.(:inserted_at, ":naive_datetime"), col.(:updated_at, ":naive_datetime")]
+    old = %{"invoices" => [id, col.(:total, ":decimal"), col.(:number, ":string") | stamps]}
+
+    new = %{
+      "bills" => [
+        id,
+        col.(:total, ":decimal"),
+        col.(:number, ":string"),
+        col.(:paid_at, ":utc_datetime") | stamps
+      ]
+    }
+
+    assert table_rename_candidates(old, new) == [{"invoices", "bills"}]
+
+    assert [{:alter, "bills", [{:add, %{name: :paid_at}}]}] =
+             diff(rename_table(old, "invoices", "bills"), new)
+
+    # Ids and timestamps alone don't make two tables alike.
+    unrelated = %{"notes" => [id, col.(:body, ":string") | stamps]}
+    assert table_rename_candidates(old, unrelated) == []
+  end
+
   test "a renamed column without a foreign key is only renamed" do
     from = %{name: :body, type: ":string", pk: false, ref: nil}
     ops = [{:alter, "posts", [{:rename, from, %{from | name: :content}}]}]

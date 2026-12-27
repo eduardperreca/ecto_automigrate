@@ -158,7 +158,8 @@ defmodule EctoAutomigrate do
   @doc """
   Table renames the diff can't tell apart from a drop plus a create:
   `{from, to}` for each dropped and created table, in the same prefix, whose
-  columns match once references to `from` point to `to`.
+  columns match once references to `from` point to `to`, or share more than
+  half of their columns (ids and timestamps aside). Exact matches come first.
   """
   def table_rename_candidates(old, new) do
     for {from, _} <- Enum.sort(old),
@@ -166,9 +167,22 @@ defmodule EctoAutomigrate do
         {to, cols} <- Enum.sort(new),
         not Map.has_key?(old, to),
         prefix(from) == prefix(to),
-        rename_table(old, from, to)[to] == cols,
-        do: {from, to}
+        renamed = rename_table(old, from, to)[to],
+        renamed == cols or similar?(renamed, cols) do
+      {{from, to}, renamed != cols}
+    end
+    |> Enum.sort_by(&elem(&1, 1))
+    |> Enum.map(&elem(&1, 0))
   end
+
+  # Ids and timestamps are in almost every table, so only the other columns count.
+  defp similar?(old, new) do
+    old = Enum.reject(old, &generic?/1)
+    new = Enum.reject(new, &generic?/1)
+    Enum.count(new, &(&1 in old)) * 2 > max(length(old), length(new))
+  end
+
+  defp generic?(col), do: col.pk or col.name in [:inserted_at, :updated_at]
 
   @doc """
   Renames table `from` to `to` in `snapshot`, references to it included.
@@ -192,22 +206,36 @@ defmodule EctoAutomigrate do
 
   @doc """
   Column renames the diff can't tell apart from a removal plus an addition:
-  `{table, removed, added}` for each pair of columns in one table that differ
-  only in name.
+  `{table, removed, added}` for each pair of columns in one table with the same
+  primary key flag and the same referenced table. Pairs that differ only in
+  name come first; the others were renamed and retyped at once, if at all.
   """
+  # ponytail: every removed/added pair with a matching reference is offered, so a table with many unrelated changes asks many questions; rank by name similarity if that gets in the way
   def rename_candidates(ops) do
     for {:alter, t, changes} <- ops,
         {:remove, removed} <- changes,
         {:add, added} <- changes,
-        %{removed | name: added.name} == added,
-        do: {t, removed, added}
+        removed.pk == added.pk and removed.ref == added.ref do
+      {t, removed, added}
+    end
+    |> Enum.sort_by(fn {_, removed, added} -> removed.type != added.type end)
   end
 
-  @doc "Turns the removal of `from` and the addition of `to` in `table` into a rename."
+  @doc """
+  Turns the removal of `from` and the addition of `to` in `table` into a
+  rename, followed by a `modify` when the type changed too.
+  """
   def rename(ops, table, from, to) do
+    retype = if from.type == to.type, do: [], else: [{:modify, to, %{from | name: to.name}}]
+
     Enum.map(ops, fn
       {:alter, ^table, changes} ->
-        {:alter, table, [{:rename, from, to} | changes -- [{:remove, from}, {:add, to}]]}
+        {renames, rest} =
+          changes
+          |> Kernel.--([{:remove, from}, {:add, to}])
+          |> Enum.split_with(&match?({:rename, _, _}, &1))
+
+        {:alter, table, renames ++ [{:rename, from, to} | retype ++ rest]}
 
       op ->
         op
