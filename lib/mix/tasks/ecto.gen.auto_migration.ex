@@ -74,7 +74,8 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
     migrations = Path.join(priv, "migrations")
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
-    new = EctoAutomigrate.snapshot(schemas(repo, app))
+    {schemas, left_out} = schemas(repo, app)
+    new = EctoAutomigrate.snapshot(schemas, left_out)
     old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
     ops = EctoAutomigrate.diff(old, new)
 
@@ -131,10 +132,12 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     config = Application.get_env(:ecto_automigrate, repo, [])
     only = config[:only]
 
-    Enum.filter(modules, fn mod ->
-      (only == nil or under?(mod, only)) and not under?(mod, config[:ignore] || []) and
-        Code.ensure_loaded?(mod) and function_exported?(mod, :__schema__, 1)
-    end)
+    # The schemas of the repo, and those its only: or ignore: leave out.
+    modules
+    |> Enum.filter(&(Code.ensure_loaded?(&1) and function_exported?(&1, :__schema__, 1)))
+    |> Enum.split_with(
+      &((only == nil or under?(&1, only)) and not under?(&1, config[:ignore] || []))
+    )
   end
 
   defp under?(mod, roots),
