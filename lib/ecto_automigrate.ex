@@ -33,7 +33,11 @@ defmodule EctoAutomigrate do
   @doc "Builds the snapshot of every table described by `schemas`."
   def snapshot(schemas) do
     schemas
-    |> Enum.filter(& &1.__schema__(:source))
+    # Abstract tables (`schema "abstract table: comments"`) only describe the tables that use them.
+    |> Enum.filter(fn schema ->
+      source = schema.__schema__(:source)
+      source && not String.starts_with?(source, "abstract table:")
+    end)
     |> Enum.flat_map(&tables/1)
     |> Enum.reduce(%{}, fn {table, cols}, acc ->
       Map.update(acc, table, cols, &merge(table, &1, cols))
