@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - `EctoAutomigrate.diff/2` no longer orders its operations; the new
   `EctoAutomigrate.order/1` does, and `render/3` calls it. Only code that

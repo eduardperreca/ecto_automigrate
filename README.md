@@ -51,7 +51,7 @@ renamed and retyped at once: it is renamed, then modified under its new name.
 
 ```elixir
 def deps do
-  [{:ecto_automigrate, "~> 0.4", only: :dev, runtime: false}]
+  [{:ecto_automigrate, "~> 0.5", only: :dev, runtime: false}]
 end
 ```
 
