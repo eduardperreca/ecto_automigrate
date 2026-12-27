@@ -62,13 +62,19 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   end
 
   defp generate(repo, opts, names) do
+    config = repo.config()
+    app = config[:otp_app]
+
+    # As Mix.EctoSQL.source_repo_priv/1 does: in an umbrella, priv is under the repo's own app.
     priv =
-      repo.config()[:priv] ||
-        "priv/#{repo |> Module.split() |> List.last() |> Macro.underscore()}"
+      Path.join(
+        Mix.Project.deps_paths()[app] || File.cwd!(),
+        config[:priv] || "priv/#{repo |> Module.split() |> List.last() |> Macro.underscore()}"
+      )
 
     migrations = Path.join(priv, "migrations")
     snapshot_path = Path.join(priv, "schema_snapshot.exs")
-    new = EctoAutomigrate.snapshot(schemas(repo))
+    new = EctoAutomigrate.snapshot(schemas(repo, app))
     old = if opts[:baseline], do: new, else: load(snapshot_path, migrations)
     ops = EctoAutomigrate.diff(old, new)
 
@@ -119,8 +125,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     end
   end
 
-  defp schemas(repo) do
-    app = Mix.Project.config()[:app]
+  defp schemas(repo, app) do
     Application.load(app)
     {:ok, modules} = :application.get_key(app, :modules)
     config = Application.get_env(:ecto_automigrate, repo, [])

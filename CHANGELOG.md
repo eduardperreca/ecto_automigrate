@@ -18,6 +18,9 @@
 
 - The task no longer crashes on migration versions that aren't valid
   dates, such as `00000000000001_init.exs`.
+- Umbrella projects: the task works from the umbrella root, reading the
+  schemas of the repo's `:otp_app` and writing to that app's `priv`, as
+  `mix ecto.gen.migration` does.
 
 ## 0.4.0
 
