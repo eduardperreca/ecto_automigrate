@@ -52,8 +52,9 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
 
   # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
   # priv path (apps/child/priv/...) is only checked by hand
-  test "in an umbrella, schemas come from the repo's :otp_app" do
+  test "in an umbrella, schemas come from every app" do
     File.mkdir_p!("tmp/umbrella/apps/child/lib")
+    File.mkdir_p!("tmp/umbrella/apps/other/lib")
 
     File.write!("tmp/umbrella/mix.exs", """
     defmodule Umbrella.MixProject do
@@ -76,6 +77,21 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     end
     """)
 
+    # Another app that uses the same repo.
+    File.write!("tmp/umbrella/apps/other/mix.exs", """
+    defmodule Other.MixProject do
+      use Mix.Project
+      def project, do: [app: :other, version: "0.1.0"]
+    end
+    """)
+
+    File.write!("tmp/umbrella/apps/other/lib/label.ex", """
+    defmodule Other.Label do
+      use Ecto.Schema
+      schema "labels", do: field(:name, :string)
+    end
+    """)
+
     # Compiling the umbrella prunes the code path to its deps, which are none: load what the
     # task needs first, and put the path back after.
     for app <- [:ecto, :ecto_automigrate, :mix],
@@ -91,5 +107,6 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
 
     assert_received {:mix_shell, :info, ["defmodule " <> _ = source]}
     assert source =~ "create table(:notes)"
+    assert source =~ "create table(:labels)"
   end
 end
