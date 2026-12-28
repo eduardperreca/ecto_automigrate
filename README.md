@@ -162,7 +162,8 @@ all back and runs them again ([e2e/run.sh](e2e/run.sh)). It does this with and
 without `--safe`, and runs [excellent_migrations](https://github.com/Artur-Sulej/excellent_migrations)
 on the result: the `--safe` migrations must pass, with the checks for
 removals, renames, type changes and raw SQL turned off
-([e2e/config/config.exs](e2e/config/config.exs)).
+([e2e/config/config.exs](e2e/config/config.exs)). The same app, without
+`--safe`, runs on SQLite ([e2e/run_sqlite.sh](e2e/run_sqlite.sh)).
 
 ## Limitations
 
@@ -179,6 +180,11 @@ removals, renames, type changes and raw SQL turned off
 - **Type changes Postgres can't cast** (say `:string` to `:integer`) fail at
   migrate time. Replace the `modify` with an `execute` that adds a `USING`
   clause.
+- **SQLite can't change a column's type.** The migration gets a `TODO` comment in
+  place of the change, and the task names the column. Often the old type will do,
+  as SQLite doesn't enforce it; if not, rebuild the table by hand. `--safe` is
+  for Postgres only.
+- **MySQL isn't supported yet**: see [#8](https://github.com/eduardperreca/ecto_automigrate/issues/8).
 - Postgres schemas used as prefixes must exist: create them with `execute`.
 - **A `belongs_to` to a schema whose table is in another database** still
   becomes `references(...)`. Change that line of the generated migration to

@@ -8,6 +8,7 @@ defmodule Sample.MixProject do
       deps: [
         {:ecto_sql, "~> 3.10"},
         {:postgrex, ">= 0.0.0"},
+        {:ecto_sqlite3, ">= 0.0.0"},
         {:ecto_automigrate, path: ".."},
         {:excellent_migrations, "~> 0.1", runtime: false}
       ]

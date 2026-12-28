@@ -323,6 +323,22 @@ defmodule EctoAutomigrateTest do
              ~s(ALTER TABLE "posts" RENAME CONSTRAINT "posts_author_id_fkey" TO "posts_user_id_fkey")
   end
 
+  test "on SQLite, foreign keys keep their constraint name and type changes are left to do" do
+    id = %{name: :user_id, type: "references(:users)", pk: false, ref: "users"}
+    score = %{name: :score, type: ":integer", pk: false, ref: nil}
+
+    ops = [
+      {:alter, "posts",
+       [{:rename, id, %{id | name: :author_id}}, {:modify, %{score | type: ":float"}, score}]}
+    ]
+
+    src = render(Repo.Migrations.Rename, ops, adapter: Ecto.Adapters.SQLite3)
+    assert src =~ "create index(:posts, [:author_id])"
+    assert src =~ "# TODO: SQLite can't change :score from :integer to :float"
+    refute src =~ "execute"
+    refute src =~ "modify"
+  end
+
   test "a confirmed table rename keeps the table and the references to it" do
     old = snapshot([Post, User, Tag])
     new = old |> Map.delete("tags") |> Map.put("labels", old["tags"])

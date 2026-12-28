@@ -9,6 +9,12 @@ config :sample, Sample.Repo,
   hostname: "localhost",
   port: String.to_integer(System.get_env("PGPORT", "5432"))
 
+# run_sqlite.sh sets this.
+if database = System.get_env("E2E_SQLITE") do
+  config :sample, :adapter, Ecto.Adapters.SQLite3
+  config :sample, Sample.Repo, database: database
+end
+
 config :ecto_automigrate, Sample.Repo, ignore: [Sample.ReportView]
 
 # run.sh sets this on the --safe pass: the migrations must not lean on Ecto's defaults.

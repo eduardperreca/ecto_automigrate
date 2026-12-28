@@ -19,6 +19,11 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     def __adapter__, do: nil
   end
 
+  defmodule SQLiteRepo do
+    def config, do: [otp_app: :fixture, priv: "tmp/[x]/repo"]
+    def __adapter__, do: Ecto.Adapters.SQLite3
+  end
+
   defmodule NoSchemasRepo do
     def config, do: [otp_app: :ecto_automigrate, priv: "tmp/[x]/repo"]
     def __adapter__, do: nil
@@ -156,6 +161,24 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
   test "--migrations-path with the default folder keeps the usual snapshot" do
     run(["--migrations-path", "#{@priv}/migrations"])
     assert Enum.sort(File.ls!(@priv)) == ["migrations", "schema_snapshot.exs"]
+  end
+
+  test "on SQLite, a type change is a TODO with a warning, and --safe is refused" do
+    File.mkdir_p!(@priv)
+
+    File.write!("#{@priv}/schema_snapshot.exs", """
+    %{version: 1, tables: [{"notes", [
+      %{name: :id, type: ":bigserial", pk: true, ref: nil},
+      %{name: :body, type: ":integer", pk: false, ref: nil}
+    ]}]}
+    """)
+
+    assert dry_run(SQLiteRepo) =~ "# TODO: SQLite can't change :body from :integer to :string"
+    assert_received {:mix_shell, :error, ["SQLite can't change notes.body" <> _]}
+
+    assert_raise Mix.Error, ~r/--safe is for Postgres/, fn ->
+      Mix.Tasks.Ecto.Gen.AutoMigration.run(["-r", inspect(SQLiteRepo), "--safe"])
+    end
   end
 
   test "--migrations-path refuses several repos" do

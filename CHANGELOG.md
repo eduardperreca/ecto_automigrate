@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- SQLite: the generated migrations run on `ecto_sqlite3`. Constraints aren't
+  renamed there, a type change becomes a `TODO` comment with a warning, and
+  `--safe` stops with an error. CI runs the e2e app on it (#8).
 - `--migrations-path` writes to another folder, like `mix ecto.gen.migration`.
   The folder keeps a snapshot of its own (#4).
 
