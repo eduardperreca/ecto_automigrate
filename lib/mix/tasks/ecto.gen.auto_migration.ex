@@ -28,6 +28,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       use: foreign key indexes are created and dropped concurrently in
       migrations of their own, and new foreign keys are added `NOT VALID`,
       then validated in a last migration. Up to four files, one second apart.
+      Postgres only.
     * `--migrations-path` - the folder to write migrations to, instead of the
       repo's `priv/repo/migrations`. Its snapshot is kept inside it, as
       `schema_snapshot.exs`. Needs a single repo: add `-r` if you have several.
@@ -40,6 +41,11 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       mix ecto.gen.auto_migration --migrations-path priv/repo/other --baseline
 
   Pass the same `--migrations-path` to `mix ecto.migrate`.
+
+  ## SQLite
+
+  SQLite can't change the type of a column. The migration gets a `TODO` comment in
+  place of the change, and the task names the column.
 
   ## Configuration
 
@@ -95,8 +101,15 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   end
 
   defp generate(repo, opts, names) do
-    config = repo.config()
+    config = Keyword.put(repo.config(), :adapter, repo.__adapter__())
     app = config[:otp_app]
+    sqlite? = config[:adapter] == Ecto.Adapters.SQLite3
+
+    if opts[:safe] && sqlite? do
+      Mix.raise(
+        "--safe is for Postgres, and #{inspect(repo)} is on SQLite. Run it without --safe."
+      )
+    end
 
     # As Mix.EctoSQL.source_repo_priv/1 does: in an umbrella, priv is under the repo's own app.
     priv =
@@ -151,6 +164,13 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
           Mix.shell().error("""
           Dropping #{Enum.join(dropped, ", ")}. If their schemas still exist, check only: and \
           ignore:, and in an umbrella that the app defining them lists #{inspect(repo)} in :ecto_repos.\
+          """)
+        end
+
+        for {:alter, t, changes} <- ops, sqlite?, {:modify, c, prev} <- changes do
+          Mix.shell().error("""
+          SQLite can't change #{t}.#{c.name} from #{prev.type} to #{c.type}: the migration has a \
+          TODO instead. If the old type won't do, rebuild the table there by hand.\
           """)
         end
 

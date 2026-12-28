@@ -388,6 +388,9 @@ defmodule EctoAutomigrate do
   `:migration_timestamps` or `:migration_foreign_key`, the migration spells
   out the primary keys, timestamps and references it would otherwise leave
   to Ecto's defaults, which those settings change.
+
+  An `:adapter` of `Ecto.Adapters.SQLite3` in `config` leaves out what SQLite can't
+  do: constraints aren't renamed, and a type change becomes a `TODO` comment.
   """
   @spec render(module, [operation], keyword) :: String.t()
   def render(module, ops, config \\ []),
@@ -439,6 +442,7 @@ defmodule EctoAutomigrate do
 
   Parts with nothing to do are left out. Each module is `module` followed by
   the camelized suffix. `config` is the repo's config, as in `render/3`.
+  Postgres only.
   """
   @spec render_safe(module, [operation], keyword) :: [
           {suffix :: String.t(), source :: String.t()}
@@ -582,7 +586,7 @@ defmodule EctoAutomigrate do
         # drop_if_exists: the table may predate the indexes, or come from --baseline.
         drops = indexes(t, for({:remove, c} <- changes, do: c), "drop_if_exists", opts)
         creates = indexes(t, for({:add, c} <- changes, do: c), "create", opts)
-        alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change/1)}\nend"
+        alter = "alter #{table(t)} do\n#{Enum.map_join(changes, "\n", &change(&1, opts))}\nend"
         Enum.join(drops ++ [alter | creates], "\n\n")
     end)
   end
@@ -601,7 +605,11 @@ defmodule EctoAutomigrate do
         "drop_if_exists #{index(t, column, ", name: #{inspect("#{old}_index")}")}\ncreate #{index(t, column)}"
       end
 
-    "#{index}\nexecute #{rename_constraint(t, "#{old}_fkey", "#{new}_fkey")}, #{rename_constraint(t, "#{new}_fkey", "#{old}_fkey")}"
+    # SQLite can't rename constraints, but doesn't mind two with the same name either.
+    if sqlite?(opts),
+      do: index,
+      else:
+        "#{index}\nexecute #{rename_constraint(t, "#{old}_fkey", "#{new}_fkey")}, #{rename_constraint(t, "#{new}_fkey", "#{old}_fkey")}"
   end
 
   # Ecto has no function for these. Renaming an index doesn't rebuild it, unlike drop and create.
@@ -634,13 +642,20 @@ defmodule EctoAutomigrate do
   defp indexes(t, cols, verb, _opts),
     do: for(%{ref: ref} = c <- cols, ref, do: "#{verb} #{index(t, c.name)}")
 
-  defp change({:add, c}), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"
-  defp change({:remove, c}), do: "remove #{inspect(c.name)}, #{c.type}#{pk(c)}"
+  defp change({:add, c}, _opts), do: "add #{inspect(c.name)}, #{c.type}#{pk(c)}"
+  defp change({:remove, c}, _opts), do: "remove #{inspect(c.name)}, #{c.type}#{pk(c)}"
 
-  defp change({:modify, c, prev}) when c.pk != prev.pk,
+  defp change({:modify, c, prev}, _opts) when c.pk != prev.pk,
     do: "# TODO: the primary key changed on #{inspect(c.name)}, write this change by hand"
 
-  defp change({:modify, c, prev}), do: "modify #{inspect(c.name)}, #{c.type}, from: #{prev.type}"
+  defp change({:modify, c, prev}, opts) do
+    if sqlite?(opts),
+      do:
+        "# TODO: SQLite can't change #{inspect(c.name)} from #{prev.type} to #{c.type}, rebuild the table by hand if it matters",
+      else: "modify #{inspect(c.name)}, #{c.type}, from: #{prev.type}"
+  end
+
+  defp sqlite?(opts), do: opts.config[:adapter] == Ecto.Adapters.SQLite3
 
   # config: the repo's :migration_timestamps, which timestamps/1 merges its options into.
   defp timestamps(cols, config) do

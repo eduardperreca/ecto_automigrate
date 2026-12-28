@@ -2,7 +2,7 @@
 
 On a small table every migration is quick. On a large one that your application is
 using, some changes block writes for as long as they run. `--safe` avoids the ones
-that `ecto_automigrate` itself would cause.
+that `ecto_automigrate` itself would cause. It is for Postgres only.
 
 ## The problem
 
