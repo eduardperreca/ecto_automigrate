@@ -141,6 +141,31 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     assert File.read!("#{@priv}/schema_snapshot.exs") == snapshot
   end
 
+  test "--migrations-path writes the migration and its snapshot there" do
+    path = "#{@priv}/other"
+    run(["--migrations-path", path, "create_notes"])
+
+    assert [migration, "schema_snapshot.exs"] = Enum.sort(File.ls!(path))
+    assert migration =~ ~r/^\d{14}_create_notes\.exs$/
+    assert File.ls!(@priv) == ["other"]
+
+    run(["--migrations-path", path, "--check"])
+    assert_received {:mix_shell, :info, ["No schema changes" <> _]}
+  end
+
+  test "--migrations-path with the default folder keeps the usual snapshot" do
+    run(["--migrations-path", "#{@priv}/migrations"])
+    assert Enum.sort(File.ls!(@priv)) == ["migrations", "schema_snapshot.exs"]
+  end
+
+  test "--migrations-path refuses several repos" do
+    assert_raise Mix.Error, ~r/one repo at a time/, fn ->
+      run(["-r", inspect(NoAppRepo), "--migrations-path", "tmp/other"])
+    end
+
+    refute File.exists?("tmp/other")
+  end
+
   # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
   # priv path (apps/child/priv/...) is only checked by hand
   defp umbrella_app(app, schema, table) do

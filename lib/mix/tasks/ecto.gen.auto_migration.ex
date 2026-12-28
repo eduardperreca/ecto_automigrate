@@ -28,8 +28,18 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
       use: foreign key indexes are created and dropped concurrently in
       migrations of their own, and new foreign keys are added `NOT VALID`,
       then validated in a last migration. Up to four files, one second apart.
+    * `--migrations-path` - the folder to write migrations to, instead of the
+      repo's `priv/repo/migrations`. Its snapshot is kept inside it, as
+      `schema_snapshot.exs`. Needs a single repo: add `-r` if you have several.
     * `-r`, `--repo` - the repo to generate for, can be repeated. Defaults to
       every repo in `:ecto_repos`.
+
+  Each folder has a snapshot of its own, holding every schema of the repo. Before
+  the first migration in a second folder, record the tables that already exist:
+
+      mix ecto.gen.auto_migration --migrations-path priv/repo/other --baseline
+
+  Pass the same `--migrations-path` to `mix ecto.migrate`.
 
   ## Configuration
 
@@ -48,6 +58,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
     check: :boolean,
     dry_run: :boolean,
     safe: :boolean,
+    migrations_path: :string,
     repo: [:string, :keep]
   ]
 
@@ -70,7 +81,14 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
 
     Mix.Task.run("compile")
 
-    for repo <- Mix.Ecto.parse_repo(args) do
+    repos = Mix.Ecto.parse_repo(args)
+
+    # They would share a snapshot, and each would drop the tables of the others.
+    if opts[:migrations_path] && length(repos) > 1 do
+      Mix.raise("--migrations-path works on one repo at a time, choose it with -r.")
+    end
+
+    for repo <- repos do
       Mix.Ecto.ensure_repo(repo, args)
       generate(repo, opts, names)
     end
@@ -87,8 +105,12 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         config[:priv] || "priv/#{repo |> Module.split() |> List.last() |> Macro.underscore()}"
       )
 
-    migrations = Path.join(priv, "migrations")
-    snapshot_path = Path.join(priv, "schema_snapshot.exs")
+    default = Path.join(priv, "migrations")
+    migrations = opts[:migrations_path] || default
+
+    # Inside a folder of its own: next to it, two folders under priv/repo would share one.
+    snapshot_dir = if Path.expand(migrations) == Path.expand(default), do: priv, else: migrations
+    snapshot_path = Path.join(snapshot_dir, "schema_snapshot.exs")
     new = EctoAutomigrate.snapshot(schemas(repo, app))
 
     # Most likely the schemas weren't found, rather than all deleted. Checked on --baseline too.
@@ -211,6 +233,7 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
         No snapshot at #{path}, but the repo already has migrations.
         Run mix ecto.gen.auto_migration --baseline once (with the database
         up to date with your schemas), then generate migrations as usual.
+        If you passed --migrations-path, pass it both times.
         """)
 
       true ->

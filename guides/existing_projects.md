@@ -49,6 +49,22 @@ Each repo has its own snapshot, next to its migrations. Use `-r` to work on one:
 $ mix ecto.gen.auto_migration -r MyApp.BillingRepo
 ```
 
+## Several migration folders
+
+`--migrations-path` writes to a folder other than `priv/repo/migrations`, and keeps
+a snapshot inside it. That snapshot starts empty, so record the tables that already
+exist before you generate anything there:
+
+```console
+$ mix ecto.gen.auto_migration --migrations-path priv/repo/other --baseline
+$ mix ecto.gen.auto_migration --migrations-path priv/repo/other
+$ mix ecto.migrate --migrations-path priv/repo/other
+```
+
+The snapshots don't know about each other: a change generated in one folder shows
+up again in the next. Generate each change in one of them, and run `--baseline` for
+the others.
+
 ## Umbrellas
 
 Run the task from the umbrella root. A repo gets the schemas of every app that
