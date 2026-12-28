@@ -63,6 +63,7 @@ mix ecto.gen.auto_migration add_views    # or pick one
 mix ecto.gen.auto_migration --dry-run    # print, don't write
 mix ecto.gen.auto_migration --check      # fail if schemas changed without a migration (CI)
 mix ecto.gen.auto_migration --safe       # split it up for a database in use
+mix ecto.gen.auto_migration --migrations-path priv/repo/other   # another folder
 ```
 
 **Database in use?** A plain migration builds foreign key indexes and checks

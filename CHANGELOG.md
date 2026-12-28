@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `--migrations-path` writes to another folder, like `mix ecto.gen.migration`.
+  The folder keeps a snapshot of its own (#4).
+
 ### Fixed
 
 - A snapshot written by a newer version stops the task with a message that says
