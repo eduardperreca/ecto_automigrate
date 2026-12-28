@@ -129,6 +129,18 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigrationTest do
     assert List.last(migrations()) == "29990101000001_drop_gone_2.exs"
   end
 
+  test "a snapshot written by a newer version stops the task" do
+    File.mkdir_p!(@priv)
+    snapshot = "%{version: 2, tables: []}"
+    File.write!("#{@priv}/schema_snapshot.exs", snapshot)
+
+    assert_raise Mix.Error,
+                 ~r/newer ecto_automigrate \(snapshot version 2\).*mix deps.update ecto_automigrate/s,
+                 fn -> run([]) end
+
+    assert File.read!("#{@priv}/schema_snapshot.exs") == snapshot
+  end
+
   # ponytail: Mix.Project.deps_paths/0 is empty in a project entered with in_project, so the umbrella
   # priv path (apps/child/priv/...) is only checked by hand
   defp umbrella_app(app, schema, table) do
