@@ -6,7 +6,7 @@ This guide sets up `ecto_automigrate` and generates a first migration.
 
 ```elixir
 def deps do
-  [{:ecto_automigrate, "~> 0.5", only: :dev, runtime: false}]
+  [{:ecto_automigrate, "~> 0.6", only: :dev, runtime: false}]
 end
 ```
 

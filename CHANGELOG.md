@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - SQLite: the generated migrations run on `ecto_sqlite3`. Constraints aren't
   renamed there, a type change becomes a `TODO` comment with a warning, and
