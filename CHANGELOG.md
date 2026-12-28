@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A snapshot written by a newer version stops the task with a message that says
+  to update, instead of a `MatchError` (#5).
+
 ## 0.5.1
 
 - Guides for the common tasks, and a main page with the public API. `EctoAutomigrate`

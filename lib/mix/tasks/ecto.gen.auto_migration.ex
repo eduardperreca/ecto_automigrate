@@ -195,8 +195,16 @@ defmodule Mix.Tasks.Ecto.Gen.AutoMigration do
   defp load(path, migrations) do
     cond do
       File.exists?(path) ->
-        {%{version: 1, tables: tables}, _} = Code.eval_file(path)
-        Map.new(tables)
+        case Code.eval_file(path) do
+          {%{version: 1, tables: tables}, _} ->
+            Map.new(tables)
+
+          {%{version: version}, _} ->
+            Mix.raise("""
+            #{path} was written by a newer ecto_automigrate (snapshot version #{version}).
+            Update the dependency: mix deps.update ecto_automigrate
+            """)
+        end
 
       migration_files(migrations) != [] ->
         Mix.raise("""
